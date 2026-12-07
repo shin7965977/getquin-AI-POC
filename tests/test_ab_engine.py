@@ -210,6 +210,39 @@ def test_batched_faithfulness_judge_skips_deterministic_template_with_zero_extra
     assert b_faith["skipped"] is False
 
 
+def test_faithfulness_judge_receives_evidence_rows_matching_synthesizer_context() -> None:
+    """Regression: Judge must receive evidence_rows so breakdown figures cited by Governed are not falsely flagged."""
+    captured_prompts: list[str] = []
+
+    class CapturingJudge:
+        def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+            captured_prompts.append(user_prompt)
+            return LLMResult(
+                text=json.dumps(
+                    {
+                        "baseline": {"faithful": True, "reason": "OK"},
+                        "governed": {"faithful": True, "reason": "Grounded in evidence_rows"},
+                    }
+                )
+            )
+
+    base_out = TrackOutcome(mode="baseline", status="ANSWER", answer="8650.87", system_prompt="s", rows=[{"v": 8650.87}])
+    gov_out = TrackOutcome(
+        mode="governed",
+        status="ANSWER",
+        answer="Liquid cash is €8,650.87; N26 -€1,250.50 is excluded.",
+        system_prompt="s",
+        rows=[{"total_liquid_cash_eur": 8650.87}],
+        evidence_rows=[{"institution_name": "N26", "closing_eur": -1250.50}],
+        primary_value=8650.87,
+        unit="EUR",
+    )
+    b_faith, g_faith = judge_faithfulness_batch(CapturingJudge(), "Liquid cash?", base_out, gov_out)
+    assert b_faith["passed"] is True and g_faith["passed"] is True
+    payload = json.loads(captured_prompts[0])
+    assert payload["tracks"]["governed"]["evidence_rows"] == [{"institution_name": "N26", "closing_eur": -1250.50}]
+
+
 def test_governed_blocks_llm_attempting_raw_table_query() -> None:
     fake = FakeLLMClient(
         [

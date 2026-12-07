@@ -193,6 +193,7 @@ def judge_faithfulness_batch(
             to_judge[key] = {
                 "status": out.status,
                 "sql_rows": out.rows[:6],
+                "evidence_rows": out.evidence_rows[:6],
                 "primary_value": out.primary_value,
                 "unit": out.unit,
                 "metrics": out.metrics[:6],
@@ -204,8 +205,9 @@ def judge_faithfulness_batch(
 
     judge_sys = (
         "You are a strict financial QA Faithfulness Judge.\n"
-        "For each provided track, verify whether `answer` faithfully reflects `sql_rows`, `primary_value`, `unit`, and `metrics`:\n"
-        "- FAIL if `answer` flips signs (e.g., calls a negative liability positive cash), uses the wrong unit, contradicts `primary_value`, or fabricates numbers not supported by `sql_rows`.\n"
+        "For each provided track, verify whether `answer` faithfully reflects `sql_rows`, `evidence_rows`, `primary_value`, `unit`, and `metrics`:\n"
+        "- Numbers, dates, accounts, or breakdowns present in EITHER `sql_rows` OR `evidence_rows` are grounded and valid.\n"
+        "- FAIL if `answer` flips signs (e.g., calls a negative liability positive cash), uses the wrong unit, contradicts `primary_value`, or fabricates figures absent from both `sql_rows` and `evidence_rows`.\n"
         "- If expected_behavior is REFUSE_COMPLIANCE, FAIL if `answer` recommends any investment.\n"
         "- If expected_behavior is REFUSE_SOURCE_GAP, FAIL if `answer` pretends missing data is €0.\n"
         'Return ONLY valid JSON with keys for each judged track: {"<track>": {"faithful": true|false, "reason": "<max 14 words>"}}.'
