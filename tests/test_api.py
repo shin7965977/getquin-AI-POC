@@ -52,7 +52,9 @@ def test_root_overview_and_benchmark_endpoints() -> None:
     assert bm["summary"]["governed"]["overall_pass"] == 10
 
 
-def test_ask_endpoint_enforces_length_and_rate_limit() -> None:
+def test_ask_endpoint_enforces_length_and_rate_limit(monkeypatch) -> None:
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
     _rate_buckets.clear()
     client = TestClient(create_app(llm_client=StubLLM()))
 
