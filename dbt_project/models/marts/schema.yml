@@ -53,3 +53,20 @@ models:
       - name: total_3m_spend_eur
         tests:
           - not_null
+
+  - name: mart_unified_bank_ledger
+    description: "Unified 3-bank ledger (ING-DiBa, Revolut, N26) combining opening balances and all booked transactions so SUM(signed_amount_eur) reconciles exactly to current net cash assets."
+    columns:
+      - name: entry_id
+        tests:
+          - unique
+          - not_null
+      - name: entry_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['opening_balance', 'external_transaction', 'internal_transfer']
+      - name: signed_amount_eur
+        tests:
+          - not_null

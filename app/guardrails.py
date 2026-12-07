@@ -10,6 +10,7 @@ import sqlglot
 from sqlglot import exp
 
 ALLOWED_MARTS = {
+    "mart_unified_bank_ledger",
     "mart_account_balances",
     "mart_monthly_cashflow",
     "mart_transactions_clean",

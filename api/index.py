@@ -122,6 +122,11 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
     def get_verified_marts() -> dict[str, Any]:
         """Read-only explorer endpoint exposing the 4 Zero-PII certified marts for manual CEO audit."""
         specs = {
+            "mart_unified_bank_ledger": (
+                "Unified 3-Bank Ledger (All Banks & Flows)",
+                "All 3 banks (ING-DiBa, Revolut, N26) opening balances + every booked transaction. SUM(signed_amount_eur) = exact Net Cash Assets (€7,400.37).",
+                "SELECT booking_date, institution_name, entry_type, description, merchant_category, spend_tier, signed_amount_eur FROM analytics_marts.mart_unified_bank_ledger ORDER BY booking_date DESC, institution_name, entry_id",
+            ),
             "mart_account_balances": (
                 "Account Balances (Deduplicated)",
                 "3 unique IBAN fingerprints locked to closingBooked (credit limits excluded).",

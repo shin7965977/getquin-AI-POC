@@ -61,6 +61,28 @@ def export_semantic_manifest(
             "hard_line": "Provide factual financial information only. Never recommend buying, selling, allocating, or switching into specific securities, ETFs, currencies, or crypto assets.",
         },
         "certified_marts": {
+            "analytics_marts.mart_unified_bank_ledger": {
+                "grain": "1 row per ledger entry (opening_balance + all booked external & internal transactions across ING-DiBa, Revolut, N26)",
+                "columns": [
+                    "entry_id",
+                    "account_fingerprint",
+                    "institution_name",
+                    "account_name",
+                    "booking_date",
+                    "year_month",
+                    "entry_type",
+                    "description",
+                    "merchant_category",
+                    "spend_tier",
+                    "is_contractual_fixed_cost",
+                    "signed_amount_eur",
+                    "currency",
+                ],
+                "rules": [
+                    "SUM(signed_amount_eur) across all rows equals exact current Net Cash Assets (€7,400.37); GROUP BY institution_name equals each bank's exact closingBooked balance.",
+                    "ALWAYS filter entry_type = 'external_transaction' when computing income, spending, or cashflow (never count opening_balance or internal_transfer as income/spend).",
+                ],
+            },
             "analytics_marts.mart_account_balances": {
                 "grain": "1 row per unique account_fingerprint (deduplicated IBAN)",
                 "columns": [

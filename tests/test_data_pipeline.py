@@ -88,8 +88,26 @@ def test_semantic_manifest_contract() -> None:
     assert manifest["pii_policy"]["zero_pii_enforced"] is True
     assert manifest["allowed_schema"] == "analytics_marts"
     assert "raw_gocardless" in manifest["forbidden_schemas"]
-    assert len(manifest["certified_marts"]) == 4
+    assert len(manifest["certified_marts"]) == 5
     assert len(manifest["certified_metrics"]) == 6
+
+
+def test_unified_3bank_ledger_reconciles_to_exact_balances() -> None:
+    con = duckdb.connect(str(DB_PATH), read_only=True)
+    try:
+        per_bank = dict(
+            con.execute(
+                "SELECT institution_name, ROUND(SUM(signed_amount_eur), 2) "
+                "FROM analytics_marts.mart_unified_bank_ledger GROUP BY institution_name"
+            ).fetchall()
+        )
+        assert per_bank == {"ING-DiBa": 5200.00, "Revolut": 3450.87, "N26": -1250.50}
+        total_net = con.execute(
+            "SELECT ROUND(SUM(signed_amount_eur), 2) FROM analytics_marts.mart_unified_bank_ledger"
+        ).fetchone()[0]
+        assert total_net == 7400.37
+    finally:
+        con.close()
 
 
 def test_clean_data_business_logic_ground_truths() -> None:

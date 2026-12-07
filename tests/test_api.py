@@ -45,6 +45,7 @@ def test_root_overview_and_benchmark_endpoints() -> None:
     assert r_marts.status_code == 200
     marts = r_marts.json()["tables"]
     assert set(marts.keys()) == {
+        "mart_unified_bank_ledger",
         "mart_account_balances",
         "mart_monthly_cashflow",
         "mart_transactions_clean",
