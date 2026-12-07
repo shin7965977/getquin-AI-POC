@@ -1,0 +1,8 @@
+getquin_ai_poc:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', 'warehouse/getquin_poc.duckdb') }}"
+      schema: analytics
+      threads: 1
