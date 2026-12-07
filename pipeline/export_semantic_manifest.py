@@ -144,7 +144,7 @@ def export_semantic_manifest(
         },
         "certified_metrics": {
             "emergency_fund_runway_months": {
-                "sql": "SELECT ROUND((SELECT SUM(cash_asset_eur) FROM analytics_marts.mart_account_balances) / (SELECT AVG(essential_spend_eur) FROM analytics_marts.mart_monthly_cashflow), 2) AS runway_months",
+                "sql": "SELECT ROUND((SELECT SUM(cash_asset_eur) FROM analytics_marts.mart_account_balances) / (SELECT AVG(essential_spend_eur) FROM analytics_marts.mart_monthly_cashflow), 2) AS runway_months, ROUND((SELECT SUM(cash_asset_eur) FROM analytics_marts.mart_account_balances), 2) AS liquid_cash_eur, ROUND((SELECT AVG(essential_spend_eur) FROM analytics_marts.mart_monthly_cashflow), 2) AS avg_essential_burn_eur",
                 "definition": "Liquid Cash (SUM cash_asset_eur, excluding overdraft limits) divided by average monthly Essential Core Burn (Housing, Utilities, Groceries; excludes Discretionary and One-Time Capex).",
             },
             "core_living_spend_mom_pct": {

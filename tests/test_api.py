@@ -39,6 +39,18 @@ def test_root_overview_and_benchmark_endpoints() -> None:
     assert "View calculation details" in r_root.text
     assert "Inspect System Prompt" not in r_root.text
     assert "formatAnswerHtml" in r_root.text
+    assert "Browse Verified Data Tables" in r_root.text
+
+    r_marts = client.get("/api/marts")
+    assert r_marts.status_code == 200
+    marts = r_marts.json()["tables"]
+    assert set(marts.keys()) == {
+        "mart_account_balances",
+        "mart_monthly_cashflow",
+        "mart_transactions_clean",
+        "mart_recurring_expenses",
+    }
+    assert len(marts["mart_account_balances"]["rows"]) == 3
 
     r_ov = client.get("/api/overview")
     assert r_ov.status_code == 200

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+import duckdb
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -116,6 +117,54 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
                 detail="Benchmark snapshot warehouse/eval_results.json not generated yet.",
             )
         return json.loads(EVAL_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+
+    @application.get("/api/marts")
+    def get_verified_marts() -> dict[str, Any]:
+        """Read-only explorer endpoint exposing the 4 Zero-PII certified marts for manual CEO audit."""
+        specs = {
+            "mart_account_balances": (
+                "Account Balances (Deduplicated)",
+                "3 unique IBAN fingerprints locked to closingBooked (credit limits excluded).",
+                "SELECT institution_name, account_name, balance_sheet_class, closing_booked_eur, cash_asset_eur, liability_eur, reference_date FROM analytics_marts.mart_account_balances ORDER BY institution_name",
+            ),
+            "mart_monthly_cashflow": (
+                "Monthly Cashflow & Spend Tiers",
+                "Booked external inflows, Essential/Discretionary/Capex spend, and monthly savings rate.",
+                "SELECT year_month, total_inflow_eur, total_outflow_eur, essential_spend_eur, discretionary_spend_eur, onetime_capex_eur, core_living_spend_eur, fixed_cost_eur, net_cashflow_eur, monthly_savings_rate_pct FROM analytics_marts.mart_monthly_cashflow ORDER BY year_month",
+            ),
+            "mart_transactions_clean": (
+                "Clean Booked Transactions",
+                "Deduplicated booked external transactions (pending holds & internal transfers excluded; Zero-PII).",
+                "SELECT booking_date, year_month, institution_name, merchant_name, merchant_category, spend_tier, is_contractual_fixed_cost, signed_amount_eur FROM analytics_marts.mart_transactions_clean ORDER BY booking_date DESC, transaction_id",
+            ),
+            "mart_recurring_expenses": (
+                "Recurring Contractual Bills",
+                "True recurring expenses observed across >= 2 distinct months (one-time purchases excluded).",
+                "SELECT merchant_name, merchant_category, active_months, avg_monthly_spend_eur, total_3m_spend_eur, first_seen_date, last_seen_date FROM analytics_marts.mart_recurring_expenses ORDER BY total_3m_spend_eur DESC",
+            ),
+        }
+        con = duckdb.connect(str(DEFAULT_DB_PATH), read_only=True)
+        tables: dict[str, Any] = {}
+        try:
+            for key, (label, desc, query) in specs.items():
+                rel = con.execute(query)
+                cols = [d[0] for d in rel.description]
+                rows = [
+                    {c: (str(v) if hasattr(v, "isoformat") else v) for c, v in zip(cols, r)}
+                    for r in rel.fetchall()
+                ]
+                tables[key] = {
+                    "label": label,
+                    "description": desc,
+                    "row_count": len(rows),
+                    "rows": rows,
+                }
+        finally:
+            con.close()
+        return {
+            "source": "GoCardless Bank Account Data v2 (EU PSD2 Open Banking · Zero-PII Gold Marts)",
+            "tables": tables,
+        }
 
     @application.post("/api/ask")
     def ask_live(payload: AskRequest, request: Request) -> dict[str, Any]:

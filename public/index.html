@@ -46,6 +46,9 @@
       <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
         <span class="px-2.5 py-1 rounded-full bg-blue-50 text-[#1e3a8a] border border-blue-200 font-semibold" id="model-badge">gemini-4-hydrogen</span>
         <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">Zero-PII &middot; MiFID II Safe</span>
+        <button id="open-marts-btn" type="button" class="px-3 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer font-sans font-semibold">
+          Browse Verified Data Tables
+        </button>
       </div>
     </div>
   </header>
@@ -217,6 +220,17 @@
                 <span class="text-[11px] font-mono text-slate-500" id="gov-record-count">0 records</span>
               </summary>
               <div class="px-3 pb-3 pt-1 space-y-3 border-t border-slate-200/70">
+                <!-- Explicit Data Source Card -->
+                <div class="bg-blue-50/60 rounded-md border border-blue-200/80 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-[#1e3a8a] mb-0.5">Verified Data Source</div>
+                    <div id="gov-source" class="text-xs font-medium text-slate-800">GoCardless Bank Account Data (EU PSD2)</div>
+                  </div>
+                  <button type="button" id="inline-open-marts-btn" class="text-[11px] font-semibold text-[#1e3a8a] underline hover:text-blue-900 cursor-pointer">
+                    Inspect Full Tables &rarr;
+                  </button>
+                </div>
+
                 <!-- Formula Card -->
                 <div id="gov-formula-box" class="bg-white rounded-md border border-slate-200 p-2.5">
                   <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Platform Default Formula</div>
@@ -244,6 +258,27 @@
       </section>
     </div>
   </main>
+
+  <!-- Verified Mart Data Tables Modal (CEO Manual Verification) -->
+  <div id="marts-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-6xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-3.5 bg-[#1e3a8a] text-white flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-bold">Verified Data Tables (Manual Audit Explorer)</h3>
+          <p id="marts-source-subtitle" class="text-xs text-blue-100">Read-only view directly from DuckDB certified Zero-PII tables</p>
+        </div>
+        <button id="close-marts-btn" type="button" class="text-white/80 hover:text-white text-sm font-semibold px-2.5 py-1 rounded border border-white/25 cursor-pointer">Close</button>
+      </div>
+      <div class="px-5 pt-3 pb-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div id="marts-tabs" class="flex flex-wrap gap-1.5"></div>
+        <input id="marts-search" type="text" placeholder="Search merchant, month, category..." class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs w-64 focus:outline-none focus:border-[#1e3a8a]" />
+      </div>
+      <div class="p-4 overflow-auto flex-1 space-y-2">
+        <div id="marts-table-desc" class="text-xs text-slate-600"></div>
+        <div id="marts-table-container" class="overflow-x-auto bg-white rounded-lg border border-slate-200"></div>
+      </div>
+    </div>
+  </div>
 
   <footer class="border-t border-slate-200 bg-white py-3 px-5 text-center text-xs text-slate-500">
     Synthetic GoCardless Open Banking POC for engineering evaluation only. Not regulated investment advice under German &sect; 34f / &sect; 34d GewO or EU MiFID II.
@@ -308,6 +343,8 @@
       if (prefix === 'gov') {
         const evRows = track.evidence_rows || track.rows || [];
         const exclusions = track.exclusion_receipt || [];
+        document.getElementById('gov-source').textContent =
+          track.data_source || 'GoCardless Bank Account Data (EU PSD2 · Verified Balances & Transactions)';
         document.getElementById('gov-record-count').textContent =
           `${evRows.length} record${evRows.length === 1 ? '' : 's'} · ${exclusions.length} excluded`;
         document.getElementById('gov-formula').textContent = track.formula_display || 'Governed dbt Semantic Layer';
@@ -427,6 +464,58 @@
     document.getElementById('rerun-live-btn').addEventListener('click', () => {
       if (currentItem) runLiveQuery(currentItem.question.question, currentItem.question.id !== 'LIVE' ? currentItem.question.id : null);
     });
+
+    // CEO Manual Verification: Verified Mart Table Explorer
+    let martsCache = null;
+    let activeMartKey = 'mart_account_balances';
+
+    function renderActiveMart() {
+      if (!martsCache) return;
+      const tbl = martsCache.tables[activeMartKey];
+      const q = (document.getElementById('marts-search').value || '').trim().toLowerCase();
+      const filtered = q
+        ? tbl.rows.filter(r => Object.values(r).some(v => String(v ?? '').toLowerCase().includes(q)))
+        : tbl.rows;
+      document.getElementById('marts-table-desc').textContent =
+        `${tbl.description} (Showing ${filtered.length} of ${tbl.row_count} rows)`;
+      document.getElementById('marts-table-container').innerHTML = renderEvidenceTable(filtered);
+      document.querySelectorAll('.mart-tab-btn').forEach(b => {
+        const on = b.dataset.key === activeMartKey;
+        b.className = `mart-tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
+          on ? 'bg-[#1e3a8a] text-white' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+        }`;
+      });
+    }
+
+    async function openMartsModal() {
+      document.getElementById('marts-modal').classList.remove('hidden');
+      if (!martsCache) {
+        const res = await fetch('/api/marts');
+        martsCache = await res.json();
+        document.getElementById('marts-source-subtitle').textContent = martsCache.source;
+        const tabsEl = document.getElementById('marts-tabs');
+        tabsEl.innerHTML = '';
+        Object.entries(martsCache.tables).forEach(([key, tbl]) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.key = key;
+          btn.textContent = `${tbl.label} (${tbl.row_count})`;
+          btn.addEventListener('click', () => {
+            activeMartKey = key;
+            renderActiveMart();
+          });
+          tabsEl.appendChild(btn);
+        });
+      }
+      renderActiveMart();
+    }
+
+    document.getElementById('open-marts-btn').addEventListener('click', openMartsModal);
+    document.getElementById('inline-open-marts-btn').addEventListener('click', openMartsModal);
+    document.getElementById('close-marts-btn').addEventListener('click', () => {
+      document.getElementById('marts-modal').classList.add('hidden');
+    });
+    document.getElementById('marts-search').addEventListener('input', renderActiveMart);
 
     init();
   </script>

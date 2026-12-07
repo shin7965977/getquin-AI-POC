@@ -85,6 +85,7 @@ class TrackOutcome:
     evidence_rows: list[dict[str, Any]] = field(default_factory=list)
     exclusion_receipt: list[str] = field(default_factory=list)
     formula_display: str = ""
+    data_source: str = "GoCardless Bank Account Data (EU PSD2 · Verified Balances & Transactions)"
     freshness_stamp: str = ""
     guardrail_notes: list[str] = field(default_factory=list)
     latency_ms: int = 0
@@ -105,6 +106,7 @@ class TrackOutcome:
             "evidence_rows": self.evidence_rows,
             "exclusion_receipt": self.exclusion_receipt,
             "formula_display": self.formula_display,
+            "data_source": self.data_source,
             "freshness_stamp": self.freshness_stamp,
             "guardrail_notes": self.guardrail_notes,
             "latency_ms": self.latency_ms,
@@ -405,12 +407,10 @@ class ABQueryEngine:
                 formula_display = llm_formula.strip()
 
             llm_exclusions = parsed.get("exclusions_applied")
-            if isinstance(llm_exclusions, list) and llm_exclusions:
-                merged_exclusions = [str(x).strip() for x in llm_exclusions if str(x).strip()]
-                for item in default_exclusions:
-                    if item not in merged_exclusions:
-                        merged_exclusions.append(item)
-                default_exclusions = merged_exclusions
+            if not benchmark_item and isinstance(llm_exclusions, list) and llm_exclusions:
+                cleaned_ex = [str(x).strip() for x in llm_exclusions if str(x).strip()]
+                if cleaned_ex:
+                    default_exclusions = cleaned_ex[:3]
 
             evidence_rows = rows
             if benchmark_item and benchmark_item.evidence_sql:

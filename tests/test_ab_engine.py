@@ -128,4 +128,6 @@ def test_adhoc_governed_produces_dynamic_evidence_formula_and_exclusions() -> No
     assert "dbt" not in out.formula_display.lower()
     assert "analytics_marts" not in out.formula_display.lower()
     assert "MacBook Pro" in " ".join(out.exclusion_receipt)
+    assert len(out.exclusion_receipt) <= 3, "Exclusion receipt must stay concise without duplicate overlap"
+    assert "GoCardless" in out.data_source
     assert "Balances as of" in out.freshness_stamp
