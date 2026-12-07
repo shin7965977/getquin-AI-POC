@@ -120,32 +120,12 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
 
     @application.get("/api/marts")
     def get_verified_marts() -> dict[str, Any]:
-        """Read-only explorer endpoint exposing the 4 Zero-PII certified marts for manual CEO audit."""
+        """Read-only explorer endpoint exposing the single Zero-PII Unified Wealth Ledger."""
         specs = {
-            "mart_unified_bank_ledger": (
-                "Unified 3-Bank Ledger (All Banks & Flows)",
-                "All 3 banks (ING-DiBa, Revolut, N26) opening balances + every booked transaction. SUM(signed_amount_eur) = exact Net Cash Assets (€7,400.37).",
-                "SELECT booking_date, institution_name, entry_type, description, merchant_category, spend_tier, signed_amount_eur FROM analytics_marts.mart_unified_bank_ledger ORDER BY booking_date DESC, institution_name, entry_id",
-            ),
-            "mart_account_balances": (
-                "Account Balances (Deduplicated)",
-                "3 unique IBAN fingerprints locked to closingBooked (credit limits excluded).",
-                "SELECT institution_name, account_name, balance_sheet_class, closing_booked_eur, cash_asset_eur, liability_eur, reference_date FROM analytics_marts.mart_account_balances ORDER BY institution_name",
-            ),
-            "mart_monthly_cashflow": (
-                "Monthly Cashflow & Spend Tiers",
-                "Booked external inflows, Essential/Discretionary/Capex spend, and monthly savings rate.",
-                "SELECT year_month, total_inflow_eur, total_outflow_eur, essential_spend_eur, discretionary_spend_eur, onetime_capex_eur, core_living_spend_eur, fixed_cost_eur, net_cashflow_eur, monthly_savings_rate_pct FROM analytics_marts.mart_monthly_cashflow ORDER BY year_month",
-            ),
-            "mart_transactions_clean": (
-                "Clean Booked Transactions",
-                "Deduplicated booked external transactions (pending holds & internal transfers excluded; Zero-PII).",
-                "SELECT booking_date, year_month, institution_name, merchant_name, merchant_category, spend_tier, is_contractual_fixed_cost, signed_amount_eur FROM analytics_marts.mart_transactions_clean ORDER BY booking_date DESC, transaction_id",
-            ),
-            "mart_recurring_expenses": (
-                "Recurring Contractual Bills",
-                "True recurring expenses observed across >= 2 distinct months (one-time purchases excluded).",
-                "SELECT merchant_name, merchant_category, active_months, avg_monthly_spend_eur, total_3m_spend_eur, first_seen_date, last_seen_date FROM analytics_marts.mart_recurring_expenses ORDER BY total_3m_spend_eur DESC",
+            "mart_unified_wealth_ledger": (
+                "Unified Wealth Ledger (3 Banks Passbook)",
+                "Single Zero-PII ledger combining ING-DiBa, Revolut, and N26 from backward-reconstructed opening balances (2026-08-31) to exact closing balances (2026-11-30).",
+                "SELECT booking_date, institution_name, account_name, balance_sheet_class, booking_status, entry_type, counterparty_name, merchant_category, spend_tier, signed_amount_eur, account_running_balance_eur, currency FROM analytics_marts.mart_unified_wealth_ledger ORDER BY booking_date ASC, institution_name ASC, transaction_id ASC",
             ),
         }
         con = duckdb.connect(str(DEFAULT_DB_PATH), read_only=True)

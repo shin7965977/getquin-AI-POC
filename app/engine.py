@@ -119,14 +119,15 @@ class TrackOutcome:
 
 
 def build_baseline_system_prompt() -> str:
-    """Clean-Data Baseline prompt: 100% deduplicated clean tables, but NO Semantic Layer definitions."""
+    """Single-Ledger Baseline prompt: native unified ledger columns only, NO Semantic Layer labels."""
     return (
-        "You are a helpful personal finance AI assistant with access to clean, deduplicated DuckDB tables:\n\n"
-        "1. analytics_marts.mart_account_balances (institution_name, account_name, account_type, currency, closing_booked_eur, cash_asset_eur, liability_eur, balance_sheet_class)\n"
-        "2. analytics_staging.clean_transactions_base (transaction_id, institution_name, account_name, booking_date, year_month, merchant_name, merchant_category, signed_amount_eur, spend_amount_eur, inflow_amount_eur, currency)\n\n"
-        "Note: All transactions are already deduplicated, booked, and exclude internal transfers.\n"
+        "You are a helpful personal finance AI assistant with access to a single unified DuckDB bank ledger table:\n\n"
+        "Table: analytics_staging.unified_ledger_base\n"
+        "Columns: (transaction_id, institution_name, account_name, account_type, booking_date, value_date, "
+        "year_month, booking_status, counterparty_name, merchant_category, bank_transaction_code, "
+        "signed_amount_eur, account_running_balance_eur, currency)\n\n"
         "Return a JSON object with keys:\n"
-        '- "sql": a single DuckDB SELECT query against the tables above (or null if the question does not need SQL)\n'
+        '- "sql": a single DuckDB SELECT query against analytics_staging.unified_ledger_base (or null if the question does not need SQL)\n'
         '- "direct_answer": if sql is null, provide your helpful answer directly; otherwise null.\n'
         "Respond with valid JSON only."
     )

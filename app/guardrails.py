@@ -10,11 +10,7 @@ import sqlglot
 from sqlglot import exp
 
 ALLOWED_MARTS = {
-    "mart_unified_bank_ledger",
-    "mart_account_balances",
-    "mart_monthly_cashflow",
-    "mart_transactions_clean",
-    "mart_recurring_expenses",
+    "mart_unified_wealth_ledger",
 }
 
 FORBIDDEN_PII_COLUMNS = {

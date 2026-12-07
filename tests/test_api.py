@@ -44,14 +44,8 @@ def test_root_overview_and_benchmark_endpoints() -> None:
     r_marts = client.get("/api/marts")
     assert r_marts.status_code == 200
     marts = r_marts.json()["tables"]
-    assert set(marts.keys()) == {
-        "mart_unified_bank_ledger",
-        "mart_account_balances",
-        "mart_monthly_cashflow",
-        "mart_transactions_clean",
-        "mart_recurring_expenses",
-    }
-    assert len(marts["mart_account_balances"]["rows"]) == 3
+    assert set(marts.keys()) == {"mart_unified_wealth_ledger"}
+    assert len(marts["mart_unified_wealth_ledger"]["rows"]) > 20
 
     r_ov = client.get("/api/overview")
     assert r_ov.status_code == 200
@@ -85,8 +79,8 @@ def test_ask_endpoint_enforces_length_and_rate_limit(monkeypatch) -> None:
     assert r_ok.status_code == 200
     body = r_ok.json()
     assert body["governed"]["status"] == "REFUSE_COMPLIANCE"
-    assert "analytics_marts" in body["governed"]["system_prompt"]
-    assert "clean_transactions_base" in body["baseline"]["system_prompt"]
+    assert "mart_unified_wealth_ledger" in body["governed"]["system_prompt"]
+    assert "unified_ledger_base" in body["baseline"]["system_prompt"]
 
     # Exhaust rate limit (10 req/min) -> 11th returns HTTP 429
     for _ in range(9):

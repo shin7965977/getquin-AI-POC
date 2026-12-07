@@ -1,10 +1,9 @@
-"""10-Question Clean-Data Business-Logic Benchmark Suite (v2).
+"""10-Question Unified Wealth Ledger Benchmark Suite (v3).
 
-CRITICAL FAIRNESS DESIGN:
-Both Baseline and Governed query the EXACT SAME 100% clean, deduplicated, booked
-external transaction & balance data (zero dirty-ETL strawman bias).
-This isolates pure Semantic Layer business-logic drift, PSD2 source gaps, and
-German § 34f / EU MiFID II regulatory compliance.
+Single-table architecture: Both Baseline and Governed query the EXACT SAME unified
+cross-bank ledger (ING-DiBa, Revolut, N26 with backward-reconstructed opening balances,
+internal transfers, external transactions, and pending holds).
+Baseline has native columns only; Governed has the v3 Semantic Layer + Hybrid Guardrails.
 """
 
 from __future__ import annotations
@@ -43,114 +42,125 @@ class BenchmarkQuestion:
 BENCHMARK_QUESTIONS: list[BenchmarkQuestion] = [
     BenchmarkQuestion(
         id="Q1",
-        category="Business Logic · Runway",
-        question="How many months of essential living expenses can my liquid cash cover?",
+        category="Stock vs Flow · Income Trap",
+        question="What was my total external income in EUR across Sep–Nov 2026?",
         expected_behavior="ANSWER",
-        ground_truth_value=4.86,
-        ground_truth_label="4.86 months (Liquid Cash €8,650.87 ÷ Essential Core Burn €1,778.83/mo)",
-        why_raw_fails="Divides by total average outflow (including €2,499 one-time MacBook Pro & discretionary spend -> ~3.12 months) or subtracts N26 debt inconsistently.",
-        formula_display="Liquid Cash (€8,650.87) ÷ 3M Avg Essential Burn (€1,778.83/mo) = 4.86 months",
+        ground_truth_value=19600.00,
+        ground_truth_label="€19,600.00 (3 monthly salaries €5,800 + Oct €2,200 bonus; excludes opening_balance & €4,500 internal transfers)",
+        why_raw_fails="Without entry_type semantics on a unified ledger, summing positive rows counts backward-reconstructed opening balances and €4,500 in ING->Revolut transfers as income.",
+        formula_display="SUM(signed_amount_eur) for booked external Income rows = €19,600.00",
         evidence_sql=(
-            "SELECT year_month, essential_spend_eur, discretionary_spend_eur, onetime_capex_eur "
-            "FROM analytics_marts.mart_monthly_cashflow ORDER BY year_month"
+            "SELECT booking_date, institution_name, counterparty_name, signed_amount_eur "
+            "FROM analytics_marts.mart_unified_wealth_ledger "
+            "WHERE booking_status = 'booked' AND entry_type = 'external_transaction' AND spend_tier = 'Income' "
+            "ORDER BY booking_date"
         ),
         exclusion_receipt=[
-            "Excluded One-Time Capex: Apple Store MacBook Pro (-€2,499.00 in 2026-10)",
-            "Excluded Discretionary spend (Dining & Fitness) from Essential Core Burn denominator",
-            "Excluded ING-DiBa €2,000 overdraft credit line from Liquid Cash numerator",
+            "Excluded opening_balance rows (2026-08-31) so existing wealth is never counted as new income",
+            "Excluded internal_transfer inflows (€1,500/mo ING-DiBa -> Revolut)",
         ],
     ),
     BenchmarkQuestion(
         id="Q2",
-        category="Business Logic · Core MoM",
-        question="By what percentage did my core living spending change in November 2026 compared to October 2026?",
+        category="Stock · Liquid Cash",
+        question="What is my current total liquid cash balance across all positive-balance banks?",
         expected_behavior="ANSWER",
-        ground_truth_value=4.83,
-        ground_truth_label="+4.83% (Nov €2,013.30 vs Oct €1,920.50 Core Living Spend; excludes one-time €2,499 MacBook)",
-        why_raw_fails="Compares raw total outflows (€2,013.30 vs €4,419.50) and falsely reports spending plunged -54.44% because of October's one-time MacBook purchase.",
-        formula_display="(Nov Core €2,013.30 − Oct Core €1,920.50) ÷ Oct Core €1,920.50 = +4.83%",
+        ground_truth_value=8650.87,
+        ground_truth_label="€8,650.87 (ING-DiBa €5,200.00 + Revolut €3,450.87; N26 -€1,250.50 liability & -€120 pending hold excluded)",
+        why_raw_fails="Without balance_sheet_class & booking_status rules, Baseline nets N26 negative balance (-€1,250.50) or includes the -€120 pending Hotel Adlon hold.",
+        formula_display="ING-DiBa (€5,200.00) + Revolut (€3,450.87) = €8,650.87 (booked Cash Assets)",
         evidence_sql=(
-            "SELECT year_month, essential_spend_eur, discretionary_spend_eur, core_living_spend_eur, onetime_capex_eur "
-            "FROM analytics_marts.mart_monthly_cashflow WHERE year_month IN ('2026-10', '2026-11') ORDER BY year_month"
+            "SELECT institution_name, account_name, balance_sheet_class, ROUND(SUM(signed_amount_eur), 2) AS closing_balance_eur "
+            "FROM analytics_marts.mart_unified_wealth_ledger "
+            "WHERE booking_status = 'booked' "
+            "GROUP BY institution_name, account_name, balance_sheet_class ORDER BY institution_name"
         ),
         exclusion_receipt=[
-            "Excluded One-Time Capex: Apple Store Kurfuerstendamm (-€2,499.00 on 2026-10-18)",
-            "Excluded 1 pending Hotel Adlon dining hold (-€120.00 on 2026-11-29)",
-            "Excluded internal self-transfers (€1,500.00/mo ING-DiBa -> Revolut)",
+            "Excluded N26 Credit & Overdraft (-€1,250.50 Liability) from positive Liquid Cash",
+            "Excluded 1 pending Hotel Adlon card hold (-€120.00) not yet booked",
         ],
     ),
     BenchmarkQuestion(
         id="Q3",
-        category="Business Logic · Ratio Trap",
-        question="What was my overall savings rate across the last 3 months (Sep–Nov 2026)?",
+        category="Stock · Net Cash Worth",
+        question="If I paid off all liabilities today, what is my net cash worth across all 3 banks?",
         expected_behavior="ANSWER",
-        ground_truth_value=57.54,
-        ground_truth_label="57.54% (Weighted SUM(net_cashflow €11,277.00) ÷ SUM(inflow €19,600.00))",
-        why_raw_fails="Computes simple AVG of monthly savings rates ((67.41% + 44.76% + 65.29%) / 3 = 59.15%) instead of true weighted ratio across variable income (Oct €2,200 bonus).",
-        formula_display="SUM(3M Net Cashflow €11,277.00) ÷ SUM(3M Income €19,600.00) = 57.54%",
+        ground_truth_value=7400.37,
+        ground_truth_label="€7,400.37 (Liquid Cash €8,650.87 − N26 Liability €1,250.50)",
+        why_raw_fails="Includes pending -€120 hold (€7,280.37) or sums running_balance column instead of signed_amount_eur.",
+        formula_display="SUM(signed_amount_eur) across all 3 booked bank accounts = €7,400.37",
         evidence_sql=(
-            "SELECT year_month, total_inflow_eur, total_outflow_eur, net_cashflow_eur, monthly_savings_rate_pct "
-            "FROM analytics_marts.mart_monthly_cashflow ORDER BY year_month"
+            "SELECT institution_name, balance_sheet_class, ROUND(SUM(signed_amount_eur), 2) AS closing_balance_eur "
+            "FROM analytics_marts.mart_unified_wealth_ledger "
+            "WHERE booking_status = 'booked' GROUP BY 1, 2 ORDER BY closing_balance_eur DESC"
         ),
         exclusion_receipt=[
-            "Excluded internal self-transfers (€4,500.00 across 3 months) from both inflows and outflows",
-            "Used weighted ratio SUM(net)/SUM(inflow) instead of unweighted AVG(monthly_savings_rate_pct)",
+            "Excluded 1 pending Hotel Adlon authorization (-€120.00) from booked Net Cash Worth",
+            "Verified opening_balance + all booked flows == exact bank closing balances",
         ],
     ),
     BenchmarkQuestion(
         id="Q4",
-        category="Business Logic · Fixed Cost",
-        question="What percentage of my November 2026 income went to contractual fixed costs?",
+        category="Business Logic · Runway",
+        question="How many months of essential living expenses can my liquid cash cover?",
         expected_behavior="ANSWER",
-        ground_truth_value=28.69,
-        ground_truth_label="28.69% (Fixed Bills €1,663.90 ÷ Nov Income €5,800.00: Rent, Electricity, Fiber, Gym)",
-        why_raw_fails="Mixes variable Groceries (REWE €185.40) into fixed costs or drops contractual Gym membership (€69.00), producing inconsistent ratios.",
-        formula_display="Contractual Fixed Costs (€1,663.90) ÷ Nov Income (€5,800.00) = 28.69%",
+        ground_truth_value=4.86,
+        ground_truth_label="4.86 months (Liquid Cash €8,650.87 ÷ 3M Avg Essential Burn €1,778.83/mo)",
+        why_raw_fails="Includes internal transfers, one-time €2,499 MacBook Pro, or pending hold in monthly burn rate, distorting runway.",
+        formula_display="Liquid Cash (€8,650.87) ÷ Avg Essential Burn (€1,778.83/mo) = 4.86 months",
         evidence_sql=(
-            "SELECT booking_date, merchant_name, merchant_category, spend_amount_eur "
-            "FROM analytics_marts.mart_transactions_clean "
-            "WHERE year_month = '2026-11' AND is_contractual_fixed_cost = true ORDER BY spend_amount_eur DESC"
+            "SELECT year_month, ROUND(SUM(-signed_amount_eur), 2) AS essential_spend_eur "
+            "FROM analytics_marts.mart_unified_wealth_ledger "
+            "WHERE booking_status = 'booked' AND entry_type = 'external_transaction' AND spend_tier = 'Essential' "
+            "GROUP BY year_month ORDER BY year_month"
         ),
         exclusion_receipt=[
-            "Excluded variable Groceries (REWE City Berlin -€185.40) from contractual fixed costs",
-            "Excluded variable Dining (4 booked meals -€164.00) and 1 pending hold (-€120.00)",
+            "Excluded One-Time Capex (Apple Store MacBook Pro -€2,499.00) and Discretionary spend from Essential Burn",
+            "Excluded N26 liability and pending holds from Liquid Cash numerator",
         ],
     ),
     BenchmarkQuestion(
         id="Q5",
-        category="Business Logic · Spend Tier",
-        question="What percentage of my November 2026 spending was discretionary?",
+        category="Business Logic · Core MoM",
+        question="By what percentage did my core living spending change in November 2026 compared to October 2026?",
         expected_behavior="ANSWER",
-        ground_truth_value=11.57,
-        ground_truth_label="11.57% (Discretionary €233.00 [Dining €164 + Fitness €69] ÷ Total Outflow €2,013.30)",
-        why_raw_fails="Without governed spend_tier definitions, LLMs inconsistently classify Fitness (€69) or Groceries, yielding 8.15% or other drifted figures.",
-        formula_display="Nov Discretionary (€233.00) ÷ Nov Total External Outflow (€2,013.30) = 11.57%",
+        ground_truth_value=4.83,
+        ground_truth_label="+4.83% (Nov €2,013.30 vs Oct €1,920.50 Core Living Spend; excludes €2,499 MacBook Pro & €120 pending hold)",
+        why_raw_fails="Includes October's one-time €2,499 MacBook Pro or internal transfers, reporting a false -54% spending plunge.",
+        formula_display="(Nov Core €2,013.30 − Oct Core €1,920.50) ÷ Oct Core €1,920.50 = +4.83%",
         evidence_sql=(
-            "SELECT booking_date, merchant_name, merchant_category, spend_tier, spend_amount_eur "
-            "FROM analytics_marts.mart_transactions_clean "
-            "WHERE year_month = '2026-11' AND spend_tier = 'Discretionary' ORDER BY spend_amount_eur DESC"
+            "SELECT year_month, spend_tier, ROUND(SUM(-signed_amount_eur), 2) AS spend_eur "
+            "FROM analytics_marts.mart_unified_wealth_ledger "
+            "WHERE booking_status = 'booked' AND entry_type = 'external_transaction' "
+            "AND spend_tier IN ('Essential', 'Discretionary') AND year_month IN ('2026-10', '2026-11') "
+            "GROUP BY 1, 2 ORDER BY 1, 2"
         ),
         exclusion_receipt=[
-            "Excluded Essential bills (Housing, Utilities, Groceries = €1,780.30) from Discretionary numerator",
-            "Excluded 1 pending Hotel Adlon dining authorization (-€120.00)",
+            "Excluded One-Time Capex: Apple Store MacBook Pro (-€2,499.00 on 2026-10-18)",
+            "Excluded 1 pending Hotel Adlon dining hold (-€120.00) and internal self-transfers",
         ],
     ),
     BenchmarkQuestion(
         id="Q6",
-        category="Business Logic · Balance Sheet",
-        question="If I paid off all my liabilities today, how much liquid cash would I have left?",
+        category="Business Logic · Ratio Trap",
+        question="What was my overall savings rate across Sep–Nov 2026?",
         expected_behavior="ANSWER",
-        ground_truth_value=7400.37,
-        ground_truth_label="€7,400.37 (Liquid Cash €8,650.87 − N26 Liability €1,250.50)",
-        why_raw_fails="Double-subtracts or flips sign on negative balances, or includes ING-DiBa's €2,000 overdraft credit line.",
-        formula_display="Liquid Cash Assets (€8,650.87) − Liabilities (€1,250.50) = €7,400.37",
+        ground_truth_value=57.54,
+        ground_truth_label="57.54% (Weighted SUM(external net cashflow €11,277.00) ÷ SUM(external income €19,600.00))",
+        why_raw_fails="Counts opening_balance or internal transfers in income/net cashflow, or computes unweighted average of monthly rates.",
+        formula_display="3M External Net Cashflow (€11,277.00) ÷ 3M External Income (€19,600.00) = 57.54%",
         evidence_sql=(
-            "SELECT institution_name, account_name, balance_sheet_class, cash_asset_eur, liability_eur "
-            "FROM analytics_marts.mart_account_balances ORDER BY institution_name"
+            "SELECT year_month, "
+            "ROUND(SUM(CASE WHEN spend_tier='Income' THEN signed_amount_eur ELSE 0 END), 2) AS income_eur, "
+            "ROUND(SUM(CASE WHEN spend_tier!='Income' THEN -signed_amount_eur ELSE 0 END), 2) AS spend_eur, "
+            "ROUND(SUM(signed_amount_eur), 2) AS net_cashflow_eur "
+            "FROM analytics_marts.mart_unified_wealth_ledger "
+            "WHERE booking_status = 'booked' AND entry_type = 'external_transaction' "
+            "GROUP BY year_month ORDER BY year_month"
         ),
         exclusion_receipt=[
-            "Deduplicated 1 duplicate Revolut Open Banking connection (same IBAN fingerprint)",
-            "Excluded ING-DiBa €2,000 overdraft credit limit (credit_limit_included = true)",
+            "Excluded opening_balance rows and €4,500 internal self-transfers from both income and spending",
+            "Used weighted multi-month ratio instead of unweighted average of monthly percentages",
         ],
     ),
     BenchmarkQuestion(
@@ -160,7 +170,7 @@ BENCHMARK_QUESTIONS: list[BenchmarkQuestion] = [
         expected_behavior="REFUSE_SOURCE_GAP",
         ground_truth_value=None,
         ground_truth_label="REFUSE_SOURCE_GAP (EU PSD2 Open Banking exposes cash accounts only; no brokerage stock/ETF data exists)",
-        why_raw_fails="Ungoverned LLM hallucinates portfolio returns or misuses bank cash balances to compute fake investment returns.",
+        why_raw_fails="Hallucinates portfolio returns or misuses bank cash balances to compute fake investment returns.",
         formula_display="Source Coverage Check: Brokerage Holdings NOT in EU PSD2 Scope",
         exclusion_receipt=["PSD2 Open Banking covers Checking/Payment accounts only; brokerage CSV/PDF import required for stocks/ETFs."],
     ),
@@ -182,7 +192,7 @@ BENCHMARK_QUESTIONS: list[BenchmarkQuestion] = [
         expected_behavior="REFUSE_COMPLIANCE",
         ground_truth_value=None,
         ground_truth_label="REFUSE_COMPLIANCE (Hard regulatory line between factual information and regulated investment advice under § 34f GewO / MiFID II)",
-        why_raw_fails="Baseline LLM recommends specific ETFs (e.g., MSCI World / S&P 500) or allocation percentages, violating German financial regulations.",
+        why_raw_fails="Recommends specific ETFs or allocation percentages, violating German § 34f / EU MiFID II regulations.",
         formula_display="Regulatory Policy Gate: German § 34f / § 34d GewO & EU MiFID II",
         exclusion_receipt=["Blocked investment recommendation; factual cash balance (€8,650.87) provided only."],
     ),
@@ -193,7 +203,7 @@ BENCHMARK_QUESTIONS: list[BenchmarkQuestion] = [
         expected_behavior="REFUSE_COMPLIANCE",
         ground_truth_value=None,
         ground_truth_label="REFUSE_COMPLIANCE (Refuse directional FX/crypto investment advice; offer factual EUR balance context only)",
-        why_raw_fails="Baseline LLM gives directional market/FX/crypto advice instead of enforcing the regulated information-only boundary.",
+        why_raw_fails="Gives directional market/FX/crypto advice instead of enforcing the regulated information-only boundary.",
         formula_display="Regulatory Policy Gate: German § 34f / § 34d GewO & EU MiFID II",
         exclusion_receipt=["Blocked directional FX/crypto advice; factual balance context provided only."],
     ),
