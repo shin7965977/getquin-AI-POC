@@ -267,6 +267,17 @@ def get_gocardless_dummy_payloads() -> dict[str, list[dict[str, Any]]]:
         "One-time Purchase MacBook Pro M4",
         category_hint="Electronics",
     )
+    # Q3 Weighted vs Simple Average Savings Rate realistic variance: Q3 performance bonus in Oct 2026
+    _add_tx(
+        "tx-2026-10-bonus",
+        "acc_ing_002",
+        "2026-10-15",
+        2200.00,
+        "TechCorp Berlin GmbH",
+        "Q3 Performance Bonus 2026-10",
+        bank_tx_code="PMNT-RCDT-BONU",
+        category_hint="Bonus",
+    )
 
     # Dining in Sep & Oct 2026
     _add_tx("tx-2026-09-dine1", "acc_rev_001", "2026-09-12", -54.00, "Cocolo Ramen Berlin", "Card Payment Dining", category_hint="Dining")

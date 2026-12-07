@@ -36,7 +36,8 @@ def test_root_overview_and_benchmark_endpoints() -> None:
 
     r_root = client.get("/")
     assert r_root.status_code == 200
-    assert "Inspect System Prompts" in r_root.text
+    assert "View calculation details" in r_root.text
+    assert "Inspect System Prompt" not in r_root.text
 
     r_ov = client.get("/api/overview")
     assert r_ov.status_code == 200
@@ -71,7 +72,7 @@ def test_ask_endpoint_enforces_length_and_rate_limit(monkeypatch) -> None:
     body = r_ok.json()
     assert body["governed"]["status"] == "REFUSE_COMPLIANCE"
     assert "analytics_marts" in body["governed"]["system_prompt"]
-    assert "raw_gocardless" in body["baseline"]["system_prompt"]
+    assert "clean_transactions_base" in body["baseline"]["system_prompt"]
 
     # Exhaust rate limit (10 req/min) -> 11th returns HTTP 429
     for _ in range(9):

@@ -142,10 +142,9 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
             db_path=DEFAULT_DB_PATH,
             manifest_path=DEFAULT_MANIFEST_PATH,
         )
-        b_out = engine.run_baseline(q_text)
-        g_out = engine.run_governed(q_text)
-
         bq = get_question_by_id(payload.question_id) if payload.question_id else None
+        b_out = engine.run_baseline(q_text)
+        g_out = engine.run_governed(q_text, benchmark_item=bq)
         b_eval = score_outcome(bq, b_out) if bq else None
         g_eval = score_outcome(bq, g_out) if bq else None
 

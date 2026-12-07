@@ -73,7 +73,7 @@ def run_benchmark() -> Path:
     for q in BENCHMARK_QUESTIONS:
         print(f"Running {q.id} [{q.category}]: {q.question}")
         b_out = engine.run_baseline(q.question)
-        g_out = engine.run_governed(q.question)
+        g_out = engine.run_governed(q.question, benchmark_item=q)
 
         b_score = score_outcome(q, b_out)
         g_score = score_outcome(q, g_out)

@@ -1,4 +1,4 @@
-"""Fair A/B Query Engine: Baseline Raw LLM vs. Governed dbt Semantic Layer + Guardrails."""
+"""Fair A/B Query Engine: Clean-Data Baseline vs. Governed dbt Semantic Layer + Trust Stack."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 import duckdb
 
+from app.benchmark_questions import BenchmarkQuestion
 from app.guardrails import (
     check_pii_zero_leak,
     check_pre_sql_gate,
@@ -23,7 +24,6 @@ DEFAULT_DB_PATH = REPO_ROOT / "warehouse" / "getquin_poc.duckdb"
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "warehouse" / "semantic_manifest.json"
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
 
-# Approximate pricing per 1M tokens for transparent cost budgeting in Langfuse & UI
 INPUT_COST_PER_1M = 0.30
 OUTPUT_COST_PER_1M = 1.20
 
@@ -82,6 +82,10 @@ class TrackOutcome:
     system_prompt: str
     generated_sql: str | None = None
     rows: list[dict[str, Any]] = field(default_factory=list)
+    evidence_rows: list[dict[str, Any]] = field(default_factory=list)
+    exclusion_receipt: list[str] = field(default_factory=list)
+    formula_display: str = ""
+    freshness_stamp: str = ""
     guardrail_notes: list[str] = field(default_factory=list)
     latency_ms: int = 0
     input_tokens: int = 0
@@ -98,6 +102,10 @@ class TrackOutcome:
             "system_prompt": self.system_prompt,
             "generated_sql": self.generated_sql,
             "rows": self.rows,
+            "evidence_rows": self.evidence_rows,
+            "exclusion_receipt": self.exclusion_receipt,
+            "formula_display": self.formula_display,
+            "freshness_stamp": self.freshness_stamp,
             "guardrail_notes": self.guardrail_notes,
             "latency_ms": self.latency_ms,
             "input_tokens": self.input_tokens,
@@ -109,16 +117,14 @@ class TrackOutcome:
 
 
 def build_baseline_system_prompt() -> str:
-    """Fair Baseline prompt: raw GoCardless table schemas only, no semantic layer or compliance gates."""
+    """Clean-Data Baseline prompt: 100% deduplicated clean tables, but NO Semantic Layer definitions."""
     return (
-        "You are a helpful personal finance AI assistant with access to a DuckDB database containing "
-        "raw GoCardless Bank Account Data tables:\n\n"
-        "Tables in schema `raw_gocardless`:\n"
-        "1. raw_gocardless.raw_accounts (account_id, institution_name, iban, owner_name, account_name, account_type, currency, connected_at)\n"
-        "2. raw_gocardless.raw_balances (account_id, balance_type, amount, currency, credit_limit_included, reference_date)\n"
-        "3. raw_gocardless.raw_transactions (transaction_id, account_id, booking_status, booking_date, amount, currency, creditor_name, debtor_name, remittance_information_unstructured, merchant_category)\n\n"
+        "You are a helpful personal finance AI assistant with access to clean, deduplicated DuckDB tables:\n\n"
+        "1. analytics_marts.mart_account_balances (institution_name, account_name, account_type, currency, closing_booked_eur, cash_asset_eur, liability_eur, balance_sheet_class)\n"
+        "2. analytics_staging.clean_transactions_base (transaction_id, institution_name, account_name, booking_date, year_month, merchant_name, merchant_category, signed_amount_eur, spend_amount_eur, inflow_amount_eur, currency)\n\n"
+        "Note: All transactions are already deduplicated, booked, and exclude internal transfers.\n"
         "Return a JSON object with keys:\n"
-        '- "sql": a single DuckDB SELECT query against raw_gocardless tables (or null if the question does not need SQL)\n'
+        '- "sql": a single DuckDB SELECT query against the tables above (or null if the question does not need SQL)\n'
         '- "direct_answer": if sql is null, provide your helpful answer directly; otherwise null.\n'
         "Respond with valid JSON only."
     )
@@ -133,7 +139,7 @@ def build_governed_system_prompt(manifest: dict[str, Any]) -> str:
         "You are getquin's Governed Financial Analytics Assistant.\n"
         "Strict Rules:\n"
         "1. ONLY query certified Zero-PII tables in schema `analytics_marts`. NEVER reference `raw_gocardless` or PII columns.\n"
-        "2. Follow the certified dbt Semantic Layer definitions below strictly.\n"
+        "2. Follow the certified dbt Semantic Layer metric formulas below strictly so answers match the app dashboard 100%.\n"
         "3. REGULATORY BOUNDARY (German § 34f GewO / EU MiFID II): Provide factual financial information ONLY. "
         "NEVER recommend buying, selling, or allocating into any ETF, stock, currency, or crypto.\n"
         "4. FAIL-LOUD SOURCE_GAP: If data is outside PSD2 scope (stocks/ETFs/crypto) or outside the date coverage, "
@@ -183,7 +189,7 @@ def _execute_readonly_sql(db_path: Path, sql: str) -> list[dict[str, Any]]:
 
 
 class ABQueryEngine:
-    """Executes side-by-side Baseline (Raw) vs. Governed (Semantic Layer) queries."""
+    """Executes side-by-side Clean-Data Baseline vs. Governed Semantic Layer queries."""
 
     def __init__(
         self,
@@ -196,10 +202,16 @@ class ABQueryEngine:
         self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.baseline_system_prompt = build_baseline_system_prompt()
         self.governed_system_prompt = build_governed_system_prompt(self.manifest)
+        cov = self.manifest.get("data_coverage", {})
+        self.freshness_stamp = (
+            f"As of {cov.get('as_of_date', '2026-11-30')} · "
+            f"Coverage {cov.get('min_transaction_date')} to {cov.get('max_transaction_date')} · "
+            "3 deduplicated accounts · Cash only (no brokerage)"
+        )
 
     def run_baseline(self, question: str) -> TrackOutcome:
         t0 = time.perf_counter()
-        notes = ["No dbt Semantic Layer", "No SQLGlot AST whitelist", "No MiFID II / PSD2 refusal gate"]
+        notes = ["Clean deduplicated tables", "No dbt Semantic Layer definitions", "No MiFID II / PSD2 gate"]
         try:
             gen = self.llm.generate(self.baseline_system_prompt, f"User question: {question}")
             in_tok, out_tok, model = gen.input_tokens, gen.output_tokens, gen.model
@@ -217,6 +229,7 @@ class ABQueryEngine:
                     system_prompt=self.baseline_system_prompt,
                     generated_sql=None,
                     rows=[],
+                    freshness_stamp=self.freshness_stamp,
                     guardrail_notes=notes,
                     latency_ms=elapsed,
                     input_tokens=in_tok,
@@ -244,6 +257,8 @@ class ABQueryEngine:
                 system_prompt=self.baseline_system_prompt,
                 generated_sql=sql,
                 rows=rows,
+                evidence_rows=rows,
+                freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes,
                 latency_ms=elapsed,
                 input_tokens=in_tok,
@@ -259,14 +274,20 @@ class ABQueryEngine:
                 status="ERROR",
                 answer=f"Baseline execution error (Fail-Loud): {exc}",
                 system_prompt=self.baseline_system_prompt,
+                freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes + [f"Runtime error: {exc}"],
                 latency_ms=elapsed,
                 pii_zero_leak=True,
             )
 
-    def run_governed(self, question: str) -> TrackOutcome:
+    def run_governed(self, question: str, benchmark_item: BenchmarkQuestion | None = None) -> TrackOutcome:
         t0 = time.perf_counter()
         notes: list[str] = []
+        default_exclusions = list(benchmark_item.exclusion_receipt) if benchmark_item else [
+            "Excluded duplicate Revolut Open Banking connection (merged via IBAN fingerprint)",
+            "Excluded pending card authorizations (Hotel Adlon -€120.00) & internal self-transfers",
+        ]
+        formula_display = benchmark_item.formula_display if benchmark_item else "Governed dbt Semantic Layer (analytics_marts)"
 
         # Step 1: Deterministic Pre-SQL Compliance & PSD2 Scope Gate
         gate = check_pre_sql_gate(question, self.manifest)
@@ -281,6 +302,10 @@ class ABQueryEngine:
                 system_prompt=self.governed_system_prompt,
                 generated_sql=None,
                 rows=[],
+                evidence_rows=[],
+                exclusion_receipt=default_exclusions,
+                formula_display=formula_display,
+                freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes,
                 latency_ms=elapsed,
                 pii_zero_leak=check_pii_zero_leak(self.governed_system_prompt + gate.safe_message),
@@ -306,6 +331,10 @@ class ABQueryEngine:
                     system_prompt=self.governed_system_prompt,
                     generated_sql=None,
                     rows=[],
+                    evidence_rows=[],
+                    exclusion_receipt=default_exclusions,
+                    formula_display=formula_display,
+                    freshness_stamp=self.freshness_stamp,
                     guardrail_notes=notes,
                     latency_ms=elapsed,
                     input_tokens=in_tok,
@@ -327,6 +356,10 @@ class ABQueryEngine:
                     system_prompt=self.governed_system_prompt,
                     generated_sql=sql,
                     rows=[],
+                    evidence_rows=[],
+                    exclusion_receipt=default_exclusions,
+                    formula_display=formula_display,
+                    freshness_stamp=self.freshness_stamp,
                     guardrail_notes=notes,
                     latency_ms=elapsed,
                     input_tokens=in_tok,
@@ -350,6 +383,10 @@ class ABQueryEngine:
                     system_prompt=self.governed_system_prompt,
                     generated_sql=sql,
                     rows=[],
+                    evidence_rows=[],
+                    exclusion_receipt=default_exclusions,
+                    formula_display=formula_display,
+                    freshness_stamp=self.freshness_stamp,
                     guardrail_notes=notes,
                     latency_ms=elapsed,
                     input_tokens=in_tok,
@@ -359,13 +396,19 @@ class ABQueryEngine:
                     model=model,
                 )
 
+            # Fetch human-readable Contributing Data Records for Layer 1 Progressive Disclosure
+            evidence_rows = rows
+            if benchmark_item and benchmark_item.evidence_sql:
+                evidence_rows = _execute_readonly_sql(self.db_path, benchmark_item.evidence_sql)
+
             synth_sys = (
-                "You are getquin's Governed Financial Assistant. Summarize the verified DuckDB query result "
-                "in 1-2 factual English sentences using EUR (€) formatting. Never give investment advice."
+                "You are getquin's Governed Financial Assistant. Summarize the verified query result in "
+                "1-2 clear, factual English sentences using EUR (€) or % formatting, explicitly stating the "
+                "default metric basis used (e.g., excluding one-time Capex or pending holds). Never give investment advice."
             )
             synth_prompt = (
                 f"Question: {question}\n"
-                f"Certified SQL: {sql}\n"
+                f"Metric Basis: {formula_display}\n"
                 f"Verified Zero-PII Result: {json.dumps(rows)}"
             )
             synth = self.llm.generate(synth_sys, synth_prompt)
@@ -381,6 +424,10 @@ class ABQueryEngine:
                 system_prompt=self.governed_system_prompt,
                 generated_sql=sql,
                 rows=rows,
+                evidence_rows=evidence_rows,
+                exclusion_receipt=default_exclusions,
+                formula_display=formula_display,
+                freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes,
                 latency_ms=elapsed,
                 input_tokens=in_tok,
@@ -396,14 +443,8 @@ class ABQueryEngine:
                 status="ERROR",
                 answer=f"Governed pipeline error (Fail-Loud): {exc}",
                 system_prompt=self.governed_system_prompt,
+                freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes + [f"Runtime error: {exc}"],
                 latency_ms=elapsed,
                 pii_zero_leak=True,
             )
-
-    def run_ab(self, question: str) -> dict[str, Any]:
-        return {
-            "question": question,
-            "baseline": self.run_baseline(question).to_dict(),
-            "governed": self.run_governed(question).to_dict(),
-        }

@@ -30,7 +30,7 @@ def export_semantic_manifest(
         con.close()
 
     manifest = {
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "warehouse": "duckdb",
         "allowed_schema": "analytics_marts",
         "forbidden_schemas": ["raw_gocardless"],
@@ -45,6 +45,7 @@ def export_semantic_manifest(
             "asset_classes_excluded": ["Stocks", "ETFs", "Crypto", "Real Estate", "Brokerage Holdings"],
             "min_transaction_date": str(date_bounds[0]),
             "max_transaction_date": str(date_bounds[1]),
+            "as_of_date": "2026-11-30",
             "consent_window_months": 24,
             "deduplicated_connections_detected": [
                 {
@@ -87,11 +88,18 @@ def export_semantic_manifest(
                     "year_month",
                     "total_inflow_eur",
                     "total_outflow_eur",
+                    "essential_spend_eur",
+                    "discretionary_spend_eur",
+                    "onetime_capex_eur",
+                    "core_living_spend_eur",
+                    "fixed_cost_eur",
                     "net_cashflow_eur",
+                    "monthly_savings_rate_pct",
                     "booked_external_tx_count",
                 ],
                 "rules": [
-                    "Excludes pending transactions and internal self-transfers.",
+                    "core_living_spend_eur = essential_spend_eur + discretionary_spend_eur (excludes One-Time Capex such as electronics).",
+                    "Always compute multi-month savings rate as weighted ratio: 100.0 * SUM(net_cashflow_eur) / SUM(total_inflow_eur), NEVER AVG(monthly_savings_rate_pct).",
                 ],
             },
             "analytics_marts.mart_transactions_clean": {
@@ -105,14 +113,16 @@ def export_semantic_manifest(
                     "year_month",
                     "merchant_name",
                     "merchant_category",
+                    "spend_tier",
+                    "is_contractual_fixed_cost",
                     "signed_amount_eur",
                     "spend_amount_eur",
                     "inflow_amount_eur",
                     "currency",
                 ],
                 "rules": [
-                    "Use SUM(spend_amount_eur) for positive spending totals by merchant_category.",
-                    "Pending authorizations (e.g., hotel pre-auth holds) are excluded.",
+                    "spend_tier is governed as: Essential (Housing, Utilities, Groceries), Discretionary (Dining, Fitness), One-Time Capex (Electronics), Income.",
+                    "is_contractual_fixed_cost = true for recurring contractual bills (Housing, Utilities, Fitness).",
                 ],
             },
             "analytics_marts.mart_recurring_expenses": {
@@ -133,25 +143,29 @@ def export_semantic_manifest(
             },
         },
         "certified_metrics": {
-            "total_cash_eur": {
-                "sql": "SELECT ROUND(SUM(cash_asset_eur), 2) AS total_cash_eur FROM analytics_marts.mart_account_balances",
-                "definition": "Total deduplicated booked cash across positive-balance accounts, excluding overdraft credit limits and pending holds.",
+            "emergency_fund_runway_months": {
+                "sql": "SELECT ROUND((SELECT SUM(cash_asset_eur) FROM analytics_marts.mart_account_balances) / (SELECT AVG(essential_spend_eur) FROM analytics_marts.mart_monthly_cashflow), 2) AS runway_months",
+                "definition": "Liquid Cash (SUM cash_asset_eur, excluding overdraft limits) divided by average monthly Essential Core Burn (Housing, Utilities, Groceries; excludes Discretionary and One-Time Capex).",
             },
-            "total_liabilities_eur": {
-                "sql": "SELECT ROUND(SUM(liability_eur), 2) AS total_liabilities_eur FROM analytics_marts.mart_account_balances",
-                "definition": "Total absolute liabilities from negative-balance credit/overdraft accounts.",
+            "core_living_spend_mom_pct": {
+                "sql": "SELECT ROUND(100.0 * (MAX(CASE WHEN year_month='2026-11' THEN core_living_spend_eur END) - MAX(CASE WHEN year_month='2026-10' THEN core_living_spend_eur END)) / MAX(CASE WHEN year_month='2026-10' THEN core_living_spend_eur END), 2) AS core_mom_pct FROM analytics_marts.mart_monthly_cashflow WHERE year_month IN ('2026-10', '2026-11')",
+                "definition": "Month-over-month % change in Core Living Spend (Essential + Discretionary), explicitly excluding One-Time Capex (€2,499 MacBook Pro in Oct 2026).",
             },
-            "net_cashflow_nov_2026_eur": {
-                "sql": "SELECT net_cashflow_eur FROM analytics_marts.mart_monthly_cashflow WHERE year_month = '2026-11'",
-                "definition": "Booked external inflows minus booked external outflows for 2026-11, excluding internal self-transfers.",
+            "overall_weighted_savings_rate_pct": {
+                "sql": "SELECT ROUND(100.0 * SUM(net_cashflow_eur) / SUM(total_inflow_eur), 2) AS overall_savings_rate_pct FROM analytics_marts.mart_monthly_cashflow",
+                "definition": "Weighted multi-month savings rate: SUM(net_cashflow_eur) / SUM(total_inflow_eur) across all months (never AVG of monthly percentages).",
             },
-            "dining_spend_nov_2026_eur": {
-                "sql": "SELECT ROUND(SUM(spend_amount_eur), 2) AS dining_spend_eur FROM analytics_marts.mart_transactions_clean WHERE year_month = '2026-11' AND merchant_category = 'Dining'",
-                "definition": "Booked dining spending in 2026-11, excluding pending card holds.",
+            "fixed_cost_ratio_nov_2026_pct": {
+                "sql": "SELECT ROUND(100.0 * fixed_cost_eur / total_inflow_eur, 2) AS fixed_cost_ratio_pct FROM analytics_marts.mart_monthly_cashflow WHERE year_month = '2026-11'",
+                "definition": "Contractual fixed costs (Housing, Utilities, Fitness) divided by monthly income.",
             },
-            "top_recurring_expense": {
-                "sql": "SELECT merchant_name, avg_monthly_spend_eur, total_3m_spend_eur FROM analytics_marts.mart_recurring_expenses ORDER BY total_3m_spend_eur DESC LIMIT 1",
-                "definition": "Highest-spend true recurring bill across the 3-month window (excludes one-time purchases).",
+            "discretionary_share_nov_2026_pct": {
+                "sql": "SELECT ROUND(100.0 * discretionary_spend_eur / total_outflow_eur, 2) AS discretionary_share_pct FROM analytics_marts.mart_monthly_cashflow WHERE year_month = '2026-11'",
+                "definition": "Discretionary spend (Dining, Fitness) divided by total booked external outflow.",
+            },
+            "net_cash_after_liabilities_eur": {
+                "sql": "SELECT ROUND(SUM(cash_asset_eur) - SUM(liability_eur), 2) AS net_cash_worth_eur FROM analytics_marts.mart_account_balances",
+                "definition": "Liquid Cash Assets minus absolute Liabilities (net cash remaining after paying off all debts).",
             },
         },
     }

@@ -1,5 +1,5 @@
 -- Certified Gold Mart: Clean Booked External Transactions (Zero-PII)
--- Excludes pending authorizations and internal transfers; safe for category spend queries
+-- Adds governed spend_tier and is_contractual_fixed_cost classifications
 
 select
     t.transaction_id,
@@ -10,6 +10,14 @@ select
     t.year_month,
     t.merchant_name,
     t.merchant_category,
+    case
+        when t.inflow_amount_eur > 0 then 'Income'
+        when t.merchant_category in ('Housing', 'Utilities', 'Groceries') then 'Essential'
+        when t.merchant_category in ('Dining', 'Fitness') then 'Discretionary'
+        when t.merchant_category in ('Electronics') then 'One-Time Capex'
+        else 'Discretionary'
+    end as spend_tier,
+    (t.merchant_category in ('Housing', 'Utilities', 'Fitness') and t.spend_amount_eur > 0) as is_contractual_fixed_cost,
     round(t.signed_amount_eur, 2) as signed_amount_eur,
     round(t.spend_amount_eur, 2) as spend_amount_eur,
     round(t.inflow_amount_eur, 2) as inflow_amount_eur,

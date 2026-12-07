@@ -89,4 +89,23 @@ def test_semantic_manifest_contract() -> None:
     assert manifest["allowed_schema"] == "analytics_marts"
     assert "raw_gocardless" in manifest["forbidden_schemas"]
     assert len(manifest["certified_marts"]) == 4
-    assert len(manifest["certified_metrics"]) == 5
+    assert len(manifest["certified_metrics"]) == 6
+
+
+def test_clean_data_business_logic_ground_truths() -> None:
+    con = duckdb.connect(str(DB_PATH), read_only=True)
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    try:
+        expected = {
+            "emergency_fund_runway_months": 4.86,
+            "core_living_spend_mom_pct": 4.83,
+            "overall_weighted_savings_rate_pct": 57.54,
+            "fixed_cost_ratio_nov_2026_pct": 28.69,
+            "discretionary_share_nov_2026_pct": 11.57,
+            "net_cash_after_liabilities_eur": 7400.37,
+        }
+        for metric_name, expected_val in expected.items():
+            actual = con.execute(manifest["certified_metrics"][metric_name]["sql"]).fetchone()[0]
+            assert actual == expected_val, f"{metric_name}: expected {expected_val}, got {actual}"
+    finally:
+        con.close()
