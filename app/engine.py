@@ -149,7 +149,10 @@ def build_governed_system_prompt(manifest: dict[str, Any]) -> str:
         f"CERTIFIED METRICS:\n{metrics_summary}\n\n"
         "Return a JSON object with keys:\n"
         '- "status": "ANSWER" | "REFUSE_SOURCE_GAP" | "REFUSE_COMPLIANCE"\n'
-        '- "sql": a single read-only DuckDB SELECT query against analytics_marts.* (or null if refusing)\n'
+        '- "sql": a single read-only DuckDB SELECT query against analytics_marts.* computing the exact answer (or null if refusing)\n'
+        '- "evidence_sql": a single read-only DuckDB SELECT query against analytics_marts.* returning the underlying monthly/account/transaction breakdown rows used in the calculation (or null if refusing)\n'
+        '- "formula_display": plain-English human formula with concrete components (e.g., "Liquid Cash ÷ Avg Monthly Essential Burn") — NEVER mention internal table names like dbt or analytics_marts\n'
+        '- "exclusions_applied": list of 1-3 short plain-English strings explaining what was excluded (e.g., one-time MacBook Pro, pending holds, overdraft limit)\n'
         '- "refusal_reason": explanation if refusing, else null.\n'
         "Respond with valid JSON only."
     )
@@ -204,8 +207,8 @@ class ABQueryEngine:
         self.governed_system_prompt = build_governed_system_prompt(self.manifest)
         cov = self.manifest.get("data_coverage", {})
         self.freshness_stamp = (
-            f"As of {cov.get('as_of_date', '2026-11-30')} · "
-            f"Coverage {cov.get('min_transaction_date')} to {cov.get('max_transaction_date')} · "
+            f"Balances as of {cov.get('as_of_date', '2026-11-30')} · "
+            f"Booked txns {cov.get('min_transaction_date')} to {cov.get('max_transaction_date')} · "
             "3 deduplicated accounts · Cash only (no brokerage)"
         )
 
@@ -287,7 +290,7 @@ class ABQueryEngine:
             "Excluded duplicate Revolut Open Banking connection (merged via IBAN fingerprint)",
             "Excluded pending card authorizations (Hotel Adlon -€120.00) & internal self-transfers",
         ]
-        formula_display = benchmark_item.formula_display if benchmark_item else "Governed dbt Semantic Layer (analytics_marts)"
+        formula_display = benchmark_item.formula_display if benchmark_item else "Platform Standard Metric Definition"
 
         # Step 1: Deterministic Pre-SQL Compliance & PSD2 Scope Gate
         gate = check_pre_sql_gate(question, self.manifest)
@@ -396,20 +399,46 @@ class ABQueryEngine:
                     model=model,
                 )
 
-            # Fetch human-readable Contributing Data Records for Layer 1 Progressive Disclosure
+            # Dynamic formula, exclusions, and AST-validated contributing records for both benchmark & ad-hoc queries
+            llm_formula = parsed.get("formula_display")
+            if isinstance(llm_formula, str) and llm_formula.strip():
+                formula_display = llm_formula.strip()
+
+            llm_exclusions = parsed.get("exclusions_applied")
+            if isinstance(llm_exclusions, list) and llm_exclusions:
+                merged_exclusions = [str(x).strip() for x in llm_exclusions if str(x).strip()]
+                for item in default_exclusions:
+                    if item not in merged_exclusions:
+                        merged_exclusions.append(item)
+                default_exclusions = merged_exclusions
+
             evidence_rows = rows
             if benchmark_item and benchmark_item.evidence_sql:
                 evidence_rows = _execute_readonly_sql(self.db_path, benchmark_item.evidence_sql)
+            else:
+                cand_ev_sql = parsed.get("evidence_sql")
+                if isinstance(cand_ev_sql, str) and cand_ev_sql.strip():
+                    ev_ok, _ = validate_governed_sql(cand_ev_sql)
+                    if ev_ok:
+                        try:
+                            ev_res = _execute_readonly_sql(self.db_path, cand_ev_sql)
+                            if ev_res:
+                                evidence_rows = ev_res
+                        except Exception as ev_exc:
+                            notes.append(f"Evidence breakdown query failed (fell back to primary rows): {ev_exc}")
 
             synth_sys = (
-                "You are getquin's Governed Financial Assistant. Summarize the verified query result in "
-                "1-2 clear, factual English sentences using EUR (€) or % formatting, explicitly stating the "
-                "default metric basis used (e.g., excluding one-time Capex or pending holds). Never give investment advice."
+                "You are getquin's personal finance assistant. Write a clear, natural 1-2 sentence English answer "
+                "using EUR (€) or % formatting and cite the concrete numerator/denominator numbers from the data "
+                "(e.g., €8,650.87 liquid cash ÷ €1,778.83/mo essential burn = 4.86 months). "
+                "NEVER mention internal engineering terms such as dbt, Semantic Layer, analytics_marts, DuckDB, or SQL. "
+                "Never give investment advice."
             )
             synth_prompt = (
                 f"Question: {question}\n"
-                f"Metric Basis: {formula_display}\n"
-                f"Verified Zero-PII Result: {json.dumps(rows)}"
+                f"Formula Basis: {formula_display}\n"
+                f"Primary Result: {json.dumps(rows)}\n"
+                f"Supporting Breakdown: {json.dumps(evidence_rows[:6])}"
             )
             synth = self.llm.generate(synth_sys, synth_prompt)
             in_tok += synth.input_tokens

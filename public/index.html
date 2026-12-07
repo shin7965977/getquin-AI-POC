@@ -278,13 +278,23 @@
       return `<table class="w-full border-collapse"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
     }
 
+    function formatAnswerHtml(text) {
+      const escaped = String(text || '(No answer)')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+      return escaped.replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-slate-950">$1</strong>');
+    }
+
     function renderTrack(prefix, track) {
       const badge = document.getElementById(`${prefix}-badge`);
       const st = badgeStyle(track.eval ? track.eval.overall_pass : null, track.status);
       badge.textContent = st.text;
       badge.className = `px-2.5 py-0.5 rounded-full text-xs font-mono font-bold ${st.cls}`;
 
-      document.getElementById(`${prefix}-answer`).textContent = track.answer || '(No answer)';
+      document.getElementById(`${prefix}-answer`).innerHTML = formatAnswerHtml(track.answer);
       const reasonEl = document.getElementById(`${prefix}-eval-reason`);
       if (track.eval && track.eval.reason) {
         reasonEl.textContent = `Eval: ${track.eval.reason}`;

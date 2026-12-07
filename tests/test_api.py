@@ -38,6 +38,7 @@ def test_root_overview_and_benchmark_endpoints() -> None:
     assert r_root.status_code == 200
     assert "View calculation details" in r_root.text
     assert "Inspect System Prompt" not in r_root.text
+    assert "formatAnswerHtml" in r_root.text
 
     r_ov = client.get("/api/overview")
     assert r_ov.status_code == 200

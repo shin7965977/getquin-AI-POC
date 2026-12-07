@@ -102,3 +102,30 @@ def test_governed_blocks_llm_attempting_raw_table_query() -> None:
     out = engine.run_governed("What is my total cash balance?")
     assert out.status == "ERROR"
     assert "SQLGlot AST Guardrail" in out.answer
+
+
+def test_adhoc_governed_produces_dynamic_evidence_formula_and_exclusions() -> None:
+    """Regression: Ad-hoc queries (benchmark_item=None) must still return contributing rows & plain formula."""
+    fake = FakeLLMClient(
+        [
+            json.dumps(
+                {
+                    "status": "ANSWER",
+                    "sql": "SELECT ROUND((SELECT SUM(cash_asset_eur) FROM analytics_marts.mart_account_balances) / (SELECT AVG(essential_spend_eur) FROM analytics_marts.mart_monthly_cashflow), 2) AS runway_months",
+                    "evidence_sql": "SELECT year_month, essential_spend_eur FROM analytics_marts.mart_monthly_cashflow ORDER BY year_month",
+                    "formula_display": "Liquid Cash (€8,650.87) ÷ Avg Essential Burn (€1,778.83/mo) = 4.86 months",
+                    "exclusions_applied": ["Excluded one-time €2,499 MacBook Pro purchase"],
+                    "refusal_reason": None,
+                }
+            ),
+            "Your €8,650.87 in liquid cash covers 4.86 months of essential living expenses (€1,778.83/mo).",
+        ]
+    )
+    engine = ABQueryEngine(llm_client=fake)
+    out = engine.run_governed("How many months of essential living expenses can my liquid cash cover?")
+    assert out.status == "ANSWER"
+    assert len(out.evidence_rows) == 3, "Ad-hoc query must populate multi-row contributing records"
+    assert "dbt" not in out.formula_display.lower()
+    assert "analytics_marts" not in out.formula_display.lower()
+    assert "MacBook Pro" in " ".join(out.exclusion_receipt)
+    assert "Balances as of" in out.freshness_stamp

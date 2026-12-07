@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -143,8 +144,11 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
             manifest_path=DEFAULT_MANIFEST_PATH,
         )
         bq = get_question_by_id(payload.question_id) if payload.question_id else None
-        b_out = engine.run_baseline(q_text)
-        g_out = engine.run_governed(q_text, benchmark_item=bq)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_base = pool.submit(engine.run_baseline, q_text)
+            f_gov = pool.submit(engine.run_governed, q_text, bq)
+            b_out = f_base.result()
+            g_out = f_gov.result()
         b_eval = score_outcome(bq, b_out) if bq else None
         g_eval = score_outcome(bq, g_out) if bq else None
 
