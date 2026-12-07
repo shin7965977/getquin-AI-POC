@@ -5,7 +5,15 @@ from __future__ import annotations
 import json
 
 from app.benchmark_questions import get_question_by_id
-from app.engine import ABQueryEngine, LLMResult, TrackOutcome
+from app.engine import (
+    ABQueryEngine,
+    LLMResult,
+    SHARED_STAGE1_RULES,
+    SHARED_STAGE2_SYSTEM_PROMPT,
+    TrackOutcome,
+    build_baseline_system_prompt,
+    build_governed_system_prompt,
+)
 from app.evaluator import judge_faithfulness_batch, score_outcome
 from app.guardrails import check_pii_zero_leak, validate_governed_sql
 
@@ -241,6 +249,18 @@ def test_faithfulness_judge_receives_evidence_rows_matching_synthesizer_context(
     assert b_faith["passed"] is True and g_faith["passed"] is True
     payload = json.loads(captured_prompts[0])
     assert payload["tracks"]["governed"]["evidence_rows"] == [{"institution_name": "N26", "closing_eur": -1250.50}]
+
+
+def test_ab_prompt_parity_only_semantic_layer_differs() -> None:
+    """Controlled A/B: Baseline & Governed share identical Stage 1 rules and Stage 2 system prompt."""
+    engine = ABQueryEngine(llm_client=FakeLLMClient([]))
+    base_p = build_baseline_system_prompt()
+    gov_p = build_governed_system_prompt(engine.manifest)
+    assert base_p.startswith(SHARED_STAGE1_RULES)
+    assert gov_p.startswith(SHARED_STAGE1_RULES)
+    assert "DBT SEMANTIC LAYER" in gov_p
+    assert "DBT SEMANTIC LAYER" not in base_p
+    assert "Universal Metric Envelope" in SHARED_STAGE2_SYSTEM_PROMPT
 
 
 def test_governed_blocks_llm_attempting_raw_table_query() -> None:

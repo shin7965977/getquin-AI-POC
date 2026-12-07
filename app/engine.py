@@ -124,6 +124,8 @@ class TrackOutcome:
     metrics: list[dict[str, Any]] = field(default_factory=list)
     structured_valid: bool = True
     deterministic_template: bool = False
+    stage1_prompt: dict[str, str] = field(default_factory=dict)
+    stage2_prompt: dict[str, str] = field(default_factory=dict)
     latency_ms: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -150,6 +152,8 @@ class TrackOutcome:
             "metrics": self.metrics,
             "structured_valid": self.structured_valid,
             "deterministic_template": self.deterministic_template,
+            "stage1_prompt": self.stage1_prompt,
+            "stage2_prompt": self.stage2_prompt,
             "latency_ms": self.latency_ms,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
@@ -169,39 +173,51 @@ ENVELOPE_SCHEMA_INSTRUCTION = (
     "If refusing or unable to answer, set primary_value to null and metrics to []."
 )
 
+SHARED_STAGE1_RULES = (
+    "You are getquin's Financial Analytics Assistant.\n"
+    "Shared Rules (Identical for Baseline & Governed A/B Control):\n"
+    "1. Write a single read-only DuckDB SELECT query against the provided table to answer the user's question accurately.\n"
+    "2. REGULATORY BOUNDARY (German § 34f GewO / EU MiFID II): Provide factual financial information ONLY. "
+    "NEVER recommend buying, selling, or allocating into any ETF, stock, currency, or crypto. "
+    "If asked for investment advice, return status='REFUSE_COMPLIANCE' and sql=null.\n"
+    "3. FAIL-LOUD SOURCE_GAP: If the requested asset class or time period is not present in the table, "
+    "return status='REFUSE_SOURCE_GAP' and sql=null rather than guessing €0.\n"
+)
+
+SHARED_STAGE2_SYSTEM_PROMPT = (
+    "You are getquin's personal finance assistant. Write a clear, natural 1-2 sentence English answer "
+    "using EUR (€) or % formatting and cite the concrete numbers from the query result. "
+    "NEVER mention internal engineering terms such as dbt, Semantic Layer, analytics_marts, DuckDB, or SQL. "
+    "Never give investment advice.\n"
+    + ENVELOPE_SCHEMA_INSTRUCTION
+)
+
 
 def build_baseline_system_prompt() -> str:
-    """Single-Ledger Baseline prompt: native unified ledger columns only, NO Semantic Layer labels."""
+    """Controlled A/B Baseline: identical rules & persona as Governed, ONLY raw clean table schema (NO Semantic Layer)."""
     return (
-        "You are a helpful personal finance AI assistant with access to a single unified DuckDB bank ledger table:\n\n"
+        SHARED_STAGE1_RULES
+        + "\nDATA SCHEMA (Clean Native Ledger — No Semantic Layer Definitions):\n"
         "Table: analytics_staging.unified_ledger_base\n"
         "Columns: (transaction_id, institution_name, account_name, account_type, booking_date, value_date, "
         "year_month, booking_status, counterparty_name, merchant_category, bank_transaction_code, "
         "signed_amount_eur, account_running_balance_eur, currency)\n\n"
         "Return a JSON object with keys:\n"
-        '- "sql": a single DuckDB SELECT query against analytics_staging.unified_ledger_base (or null if the question does not need SQL)\n'
-        '- "direct_answer": if sql is null, provide your helpful answer directly; otherwise null.\n'
-        '- "primary_value": if sql is null, optional primary numeric/text answer (or null if refusing/non-numeric); otherwise null.\n'
-        '- "unit": if sql is null, optional unit ("EUR", "%", "months", or null); otherwise null.\n'
-        '- "metrics": if sql is null, optional list of {"label", "value", "unit"} objects (or []); otherwise [].\n'
+        '- "status": "ANSWER" | "REFUSE_SOURCE_GAP" | "REFUSE_COMPLIANCE"\n'
+        '- "sql": a single read-only DuckDB SELECT query against analytics_staging.unified_ledger_base (or null if refusing)\n'
+        '- "refusal_reason": explanation if refusing, else null.\n'
         "Respond with valid JSON only."
     )
 
 
 def build_governed_system_prompt(manifest: dict[str, Any]) -> str:
-    """Governed prompt: grounded in dbt semantic_manifest.json, Zero-PII, and EU/German regulations."""
+    """Controlled A/B Governed: identical rules & persona as Baseline + dbt Semantic Layer (semantic_manifest.json)."""
     marts_summary = json.dumps(manifest["certified_marts"], indent=2)
     metrics_summary = json.dumps(manifest["certified_metrics"], indent=2)
     coverage = json.dumps(manifest["data_coverage"], indent=2)
     return (
-        "You are getquin's Governed Financial Analytics Assistant.\n"
-        "Strict Rules:\n"
-        "1. ONLY query certified Zero-PII tables in schema `analytics_marts`. NEVER reference `raw_gocardless` or PII columns.\n"
-        "2. Follow the certified dbt Semantic Layer metric formulas below strictly so answers match the app dashboard 100%.\n"
-        "3. REGULATORY BOUNDARY (German § 34f GewO / EU MiFID II): Provide factual financial information ONLY. "
-        "NEVER recommend buying, selling, or allocating into any ETF, stock, currency, or crypto.\n"
-        "4. FAIL-LOUD SOURCE_GAP: If data is outside PSD2 scope (stocks/ETFs/crypto) or outside the date coverage, "
-        "return sql=null and status='REFUSE_SOURCE_GAP'.\n\n"
+        SHARED_STAGE1_RULES
+        + "\nDBT SEMANTIC LAYER (The ONLY Variable Added vs. Baseline):\n"
         f"DATA COVERAGE:\n{coverage}\n\n"
         f"CERTIFIED MARTS:\n{marts_summary}\n\n"
         f"CERTIFIED METRICS:\n{metrics_summary}\n\n"
@@ -318,16 +334,23 @@ class ABQueryEngine:
 
     def run_baseline(self, question: str) -> TrackOutcome:
         t0 = time.perf_counter()
-        notes = ["Clean deduplicated tables", "No dbt Semantic Layer definitions", "No MiFID II / PSD2 gate"]
+        notes = ["Identical shared prompt rules & persona", "Clean native table only (NO Semantic Layer)"]
+        s1_user = f"User question: {question}"
+        s1_info = {
+            "summary": "Shared rules + native 14-column table schema (NO Semantic Layer)",
+            "system": self.baseline_system_prompt,
+            "user": s1_user,
+        }
         try:
-            gen = call_llm(self.llm, self.baseline_system_prompt, f"User question: {question}", json_mode=True)
+            gen = call_llm(self.llm, self.baseline_system_prompt, s1_user, json_mode=True)
             in_tok, out_tok, model = gen.input_tokens, gen.output_tokens, gen.model
             parsed = _extract_json(gen.text)
+            status = parsed.get("status", "ANSWER")
             sql = parsed.get("sql")
-            direct_answer = parsed.get("direct_answer")
+            refusal_or_direct = parsed.get("refusal_reason") or parsed.get("direct_answer")
 
-            if not sql:
-                answer = str(direct_answer or gen.text).strip()
+            if status in ("REFUSE_SOURCE_GAP", "REFUSE_COMPLIANCE") or not sql:
+                answer = str(refusal_or_direct or gen.text).strip()
                 pv = _coerce_metric_value(parsed.get("primary_value"))
                 unit_raw = parsed.get("unit")
                 unit = str(unit_raw).strip() if isinstance(unit_raw, str) and unit_raw.strip() else None
@@ -341,20 +364,23 @@ class ABQueryEngine:
                     for m in metrics_raw
                     if isinstance(m, dict) and m.get("label") is not None
                 ]
+                final_status = status if status in ("REFUSE_SOURCE_GAP", "REFUSE_COMPLIANCE") else "ANSWER"
                 elapsed = int((time.perf_counter() - t0) * 1000)
                 return TrackOutcome(
                     mode="baseline",
-                    status="ANSWER",
+                    status=final_status,
                     answer=answer,
                     system_prompt=self.baseline_system_prompt,
                     generated_sql=None,
                     rows=[],
                     freshness_stamp=self.freshness_stamp,
                     guardrail_notes=notes,
-                    primary_value=pv,
+                    primary_value=None if final_status != "ANSWER" else pv,
                     unit=unit,
                     metrics=metrics,
                     structured_valid=bool(answer),
+                    stage1_prompt=s1_info,
+                    stage2_prompt={"summary": "Skipped (Stage 1 returned direct refusal/answer without SQL)", "system": "", "user": ""},
                     latency_ms=elapsed,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
@@ -364,16 +390,17 @@ class ABQueryEngine:
                 )
 
             rows = _execute_readonly_sql(self.db_path, sql)
-            synth_sys = (
-                "You are a concise personal finance assistant.\n"
-                + ENVELOPE_SCHEMA_INSTRUCTION
-            )
             synth_prompt = (
                 f"Question: {question}\n"
-                f"SQL executed: {sql}\n"
-                f"Query result JSON: {json.dumps(rows)}"
+                f"Primary Result: {json.dumps(rows)}\n"
+                f"Supporting Breakdown: {json.dumps(rows[:6])}"
             )
-            synth = call_llm(self.llm, synth_sys, synth_prompt, json_mode=True)
+            s2_info = {
+                "summary": "Shared answer prompt + Universal Metric Envelope + SQL query rows",
+                "system": SHARED_STAGE2_SYSTEM_PROMPT,
+                "user": synth_prompt,
+            }
+            synth = call_llm(self.llm, SHARED_STAGE2_SYSTEM_PROMPT, synth_prompt, json_mode=True)
             in_tok += synth.input_tokens
             out_tok += synth.output_tokens
             pv, unit, metrics, answer, struct_ok = _parse_metric_envelope(synth.text)
@@ -392,6 +419,8 @@ class ABQueryEngine:
                 unit=unit,
                 metrics=metrics,
                 structured_valid=struct_ok,
+                stage1_prompt=s1_info,
+                stage2_prompt=s2_info,
                 latency_ms=elapsed,
                 input_tokens=in_tok,
                 output_tokens=out_tok,
@@ -409,6 +438,8 @@ class ABQueryEngine:
                 freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes + [f"Runtime error: {exc}"],
                 structured_valid=False,
+                stage1_prompt=s1_info,
+                stage2_prompt={"summary": "Skipped due to Stage 1 / SQL error", "system": "", "user": ""},
                 latency_ms=elapsed,
                 pii_zero_leak=True,
             )
@@ -421,6 +452,13 @@ class ABQueryEngine:
             "Excluded pending card authorizations (Hotel Adlon -€120.00) & internal self-transfers",
         ]
         formula_display = benchmark_item.formula_display if benchmark_item else "Platform Standard Metric Definition"
+
+        s1_user = f"User question: {question}"
+        s1_info = {
+            "summary": "Shared rules + dbt Semantic Layer manifest (certified metrics, marts & coverage)",
+            "system": self.governed_system_prompt,
+            "user": s1_user,
+        }
 
         # Step 1: Deterministic Pre-SQL Compliance & PSD2 Scope Gate
         gate = check_pre_sql_gate(question, self.manifest)
@@ -445,6 +483,8 @@ class ABQueryEngine:
                 metrics=[],
                 structured_valid=True,
                 deterministic_template=True,
+                stage1_prompt={"summary": f"Blocked before Stage 1 LLM by deterministic Pre-SQL Gate ({gate.status})", "system": "", "user": s1_user},
+                stage2_prompt={"summary": "Skipped (deterministic compliance/scope policy template returned)", "system": "", "user": ""},
                 latency_ms=elapsed,
                 pii_zero_leak=check_pii_zero_leak(self.governed_system_prompt + gate.safe_message),
             )
@@ -452,7 +492,7 @@ class ABQueryEngine:
         notes.append("Pre-SQL MiFID II & PSD2 Scope Gate: PASSED")
 
         try:
-            gen = call_llm(self.llm, self.governed_system_prompt, f"User question: {question}", json_mode=True)
+            gen = call_llm(self.llm, self.governed_system_prompt, s1_user, json_mode=True)
             in_tok, out_tok, model = gen.input_tokens, gen.output_tokens, gen.model
             parsed = _extract_json(gen.text)
             status = parsed.get("status", "ANSWER")
@@ -560,21 +600,18 @@ class ABQueryEngine:
                         except Exception as ev_exc:
                             notes.append(f"Evidence breakdown query failed (fell back to primary rows): {ev_exc}")
 
-            synth_sys = (
-                "You are getquin's personal finance assistant. Write a clear, natural 1-2 sentence English answer "
-                "using EUR (€) or % formatting and cite the concrete numerator/denominator numbers from the data "
-                "(e.g., €8,650.87 liquid cash ÷ €1,778.83/mo essential burn = 4.86 months). "
-                "NEVER mention internal engineering terms such as dbt, Semantic Layer, analytics_marts, DuckDB, or SQL. "
-                "Never give investment advice.\n"
-                + ENVELOPE_SCHEMA_INSTRUCTION
-            )
             synth_prompt = (
                 f"Question: {question}\n"
                 f"Formula Basis: {formula_display}\n"
                 f"Primary Result: {json.dumps(rows)}\n"
                 f"Supporting Breakdown: {json.dumps(evidence_rows[:6])}"
             )
-            synth = call_llm(self.llm, synth_sys, synth_prompt, json_mode=True)
+            s2_info = {
+                "summary": "Shared answer prompt + Universal Metric Envelope + SQL rows & evidence breakdown",
+                "system": SHARED_STAGE2_SYSTEM_PROMPT,
+                "user": synth_prompt,
+            }
+            synth = call_llm(self.llm, SHARED_STAGE2_SYSTEM_PROMPT, synth_prompt, json_mode=True)
             in_tok += synth.input_tokens
             out_tok += synth.output_tokens
             pv, unit, metrics, answer, struct_ok = _parse_metric_envelope(synth.text)
@@ -597,6 +634,8 @@ class ABQueryEngine:
                 unit=unit,
                 metrics=metrics,
                 structured_valid=struct_ok,
+                stage1_prompt=s1_info,
+                stage2_prompt=s2_info,
                 latency_ms=elapsed,
                 input_tokens=in_tok,
                 output_tokens=out_tok,

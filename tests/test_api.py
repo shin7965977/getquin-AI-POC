@@ -76,6 +76,7 @@ def test_root_zero_initialized_arena_and_gocardless_table_link() -> None:
     # Ticket 02 + UX polish: zero-initialized scorecard, non-technical tooltips, Langfuse badge link, Run All 10 Live & Reset
     assert "Overall Accuracy Score" in html
     assert "Clear Final Answer Check" in html
+    assert "2-Stage Prompts" in html
     assert "Open this run in Langfuse EU" in html
     assert "Run All 10 Live" in html
     assert 'id="reset-all-btn"' in html

@@ -394,7 +394,7 @@
       return { text: status || '--', cls: 'bg-slate-100 text-slate-500 border border-slate-200' };
     }
 
-    function renderCheckPills(containerId, evalObj) {
+    function renderCheckPills(containerId, evalObj, track) {
       const el = document.getElementById(containerId);
       if (!evalObj || !evalObj.checks) {
         el.innerHTML = '';
@@ -421,7 +421,7 @@
           plainDesc: 'An independent reviewer checks that the written explanation matches the real numbers without flipping debts into cash or inventing facts.',
         },
       ];
-      el.innerHTML = defs.map(d => {
+      const pills = defs.map(d => {
         const chk = evalObj.checks[d.key];
         if (!chk) return '';
         const ok = Boolean(chk.passed);
@@ -442,6 +442,29 @@
           </span>
         `;
       }).join('');
+
+      const s1 = (track && track.stage1_prompt) || {};
+      const s2 = (track && track.stage2_prompt) || {};
+      const s1Summary = s1.summary || 'Shared rules + table schema';
+      const s2Summary = s2.summary || 'Shared answer prompt + query result';
+      const s1UserSnippet = s1.user ? String(s1.user).slice(0, 140) : '';
+      const s2UserSnippet = s2.user ? String(s2.user).slice(0, 180) + (String(s2.user).length > 180 ? '...' : '') : '';
+      const promptPill = `
+        <span class="relative group inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border cursor-help bg-indigo-50 text-indigo-800 border-indigo-200">
+          <span>&#9432; 2-Stage Prompts</span>
+          <span class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 sm:left-0 bottom-full mb-2 z-40 w-80 rounded-lg bg-slate-900 text-slate-100 p-3 text-[11px] font-sans font-normal leading-relaxed shadow-xl text-left">
+            <strong class="block text-white font-semibold mb-1">A/B Fair Prompt Control (Only Difference: Semantic Layer)</strong>
+            <span class="block text-indigo-200 font-semibold">Stage 1 &middot; Query Writing:</span>
+            <span class="block text-slate-200 mb-1">${escapeHtml(s1Summary)}</span>
+            ${s1UserSnippet ? `<span class="block text-[10px] font-mono text-slate-400 bg-slate-800/80 rounded px-1.5 py-1 mb-1.5 break-words">${escapeHtml(s1UserSnippet)}</span>` : ''}
+            <span class="block text-indigo-200 font-semibold border-t border-slate-700 pt-1.5">Stage 2 &middot; Answer Writing:</span>
+            <span class="block text-slate-200 mb-1">${escapeHtml(s2Summary)}</span>
+            ${s2UserSnippet ? `<span class="block text-[10px] font-mono text-slate-400 bg-slate-800/80 rounded px-1.5 py-1 break-words">${escapeHtml(s2UserSnippet)}</span>` : ''}
+          </span>
+        </span>
+      `;
+
+      el.innerHTML = pills + promptPill;
       el.classList.remove('hidden');
     }
 
@@ -492,7 +515,7 @@
       }
 
       document.getElementById(`${prefix}-answer`).innerHTML = formatAnswerHtml(track.answer);
-      renderCheckPills(`${prefix}-checks`, track.eval);
+      renderCheckPills(`${prefix}-checks`, track.eval, track);
 
       const reasonEl = document.getElementById(`${prefix}-eval-reason`);
       if (track.eval && track.eval.reason) {
