@@ -46,7 +46,7 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
           LANGFUSE_PUBLIC_KEY: ""
           LANGFUSE_SECRET_KEY: ""
-        run: pytest -v tests/
+        run: python -m pytest -v tests/
 
   deploy-vercel:
     name: Deploy FastAPI A/B Arena to Vercel
