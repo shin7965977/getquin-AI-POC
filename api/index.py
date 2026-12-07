@@ -20,12 +20,13 @@ from app.engine import (
     ABQueryEngine,
     DEFAULT_DB_PATH,
     DEFAULT_MANIFEST_PATH,
+    DEFAULT_MODEL,
     GeminiClient,
     LLMClient,
     build_baseline_system_prompt,
     build_governed_system_prompt,
 )
-from app.evaluator import log_track_to_langfuse, score_outcome
+from app.evaluator import judge_faithfulness_batch, log_track_to_langfuse, score_outcome
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_HTML_PATH = REPO_ROOT / "public" / "index.html"
@@ -33,7 +34,7 @@ EVAL_SNAPSHOT_PATH = REPO_ROOT / "warehouse" / "eval_results.json"
 
 load_dotenv(REPO_ROOT / ".env")
 
-RATE_LIMIT_MAX_REQUESTS = 10
+RATE_LIMIT_MAX_REQUESTS = 20
 RATE_LIMIT_WINDOW_SECONDS = 60
 MAX_QUESTION_LENGTH = 300
 
@@ -102,6 +103,7 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
                     "EU AI Act Auditability: Every Governed answer exposes exact System Prompt, SQL, and Langfuse Trace",
                 ],
             },
+            "model": DEFAULT_MODEL,
             "questions": [q.to_dict() for q in BENCHMARK_QUESTIONS],
             "prompts": {
                 "baseline_system_prompt": build_baseline_system_prompt(),
@@ -183,8 +185,15 @@ def create_app(llm_client: LLMClient | None = None) -> FastAPI:
             f_gov = pool.submit(engine.run_governed, q_text, bq)
             b_out = f_base.result()
             g_out = f_gov.result()
-        b_eval = score_outcome(bq, b_out) if bq else None
-        g_eval = score_outcome(bq, g_out) if bq else None
+        b_faith, g_faith = judge_faithfulness_batch(
+            llm_client=client,
+            question_text=q_text,
+            baseline_outcome=b_out,
+            governed_outcome=g_out,
+            expected_behavior=bq.expected_behavior if bq else None,
+        )
+        b_eval = score_outcome(bq, b_out, faithfulness=b_faith)
+        g_eval = score_outcome(bq, g_out, faithfulness=g_faith)
 
         b_lf = log_track_to_langfuse(
             question_text=q_text,

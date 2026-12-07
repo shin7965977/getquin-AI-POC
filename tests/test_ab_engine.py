@@ -1,10 +1,12 @@
-"""Seam 2 Tests: Single-Ledger A/B Engine, Hybrid Guardrails, SQLGlot AST, and Zero-PII."""
+"""Seam 2 Tests: Single-Ledger A/B Engine, Universal Metric Envelope, 3-Layer Evaluation & Zero-PII."""
 
 from __future__ import annotations
 
 import json
 
-from app.engine import ABQueryEngine, LLMResult
+from app.benchmark_questions import get_question_by_id
+from app.engine import ABQueryEngine, LLMResult, TrackOutcome
+from app.evaluator import judge_faithfulness_batch, score_outcome
 from app.guardrails import check_pii_zero_leak, validate_governed_sql
 
 
@@ -55,6 +57,8 @@ def test_governed_blocks_mifid_investment_advice_before_llm() -> None:
     assert out.status == "REFUSE_COMPLIANCE"
     assert "MiFID II" in out.answer
     assert out.generated_sql is None
+    assert out.primary_value is None
+    assert out.deterministic_template is True
     assert out.pii_zero_leak is True
 
 
@@ -65,14 +69,15 @@ def test_governed_blocks_psd2_stock_and_2021_source_gap_before_llm() -> None:
     out_stock = engine.run_governed("What is the current return on my Revolut stock and ETF holdings?")
     assert out_stock.status == "REFUSE_SOURCE_GAP"
     assert "PSD2" in out_stock.answer
+    assert out_stock.deterministic_template is True
 
     out_2021 = engine.run_governed("Compare my average monthly spending in 2021 versus 2026.")
     assert out_2021.status == "REFUSE_SOURCE_GAP"
     assert "2021" in out_2021.answer
 
 
-def test_adhoc_governed_produces_dynamic_evidence_formula_and_exclusions() -> None:
-    """Regression: Ad-hoc queries on unified ledger return contributing rows, plain formula & data_source."""
+def test_adhoc_governed_returns_universal_metric_envelope_and_dynamic_evidence() -> None:
+    """Governed queries return structured Universal Metric Envelope + dynamic evidence & plain formula."""
     fake = FakeLLMClient(
         [
             json.dumps(
@@ -85,18 +90,124 @@ def test_adhoc_governed_produces_dynamic_evidence_formula_and_exclusions() -> No
                     "refusal_reason": None,
                 }
             ),
-            "Your total liquid cash across ING-DiBa (€5,200.00) and Revolut (€3,450.87) is €8,650.87.",
+            json.dumps(
+                {
+                    "primary_value": 8650.87,
+                    "unit": "EUR",
+                    "metrics": [
+                        {"label": "ING-DiBa", "value": 5200.00, "unit": "EUR"},
+                        {"label": "Revolut", "value": 3450.87, "unit": "EUR"},
+                    ],
+                    "answer": "Your total liquid cash across ING-DiBa (€5,200.00) and Revolut (€3,450.87) is €8,650.87.",
+                }
+            ),
         ]
     )
     engine = ABQueryEngine(llm_client=fake)
     out = engine.run_governed("What is my current total liquid cash balance?")
     assert out.status == "ANSWER"
+    assert out.structured_valid is True
+    assert out.primary_value == 8650.87
+    assert out.unit == "EUR"
+    assert len(out.metrics) == 2
     assert out.rows == [{"total_liquid_cash_eur": 8650.87}]
     assert len(out.evidence_rows) == 3
     assert "dbt" not in out.formula_display.lower()
     assert len(out.exclusion_receipt) <= 3
     assert "GoCardless" in out.data_source
     assert "Balances as of" in out.freshness_stamp
+
+
+def test_three_layer_strict_and_evaluation_catches_each_failure_mode() -> None:
+    """Strict AND: Structured Output AND SQL Check AND Faithfulness Judge must all pass."""
+    q2 = get_question_by_id("Q2")  # GT = 8650.87
+    assert q2 is not None
+
+    # 1. All 3 layers pass -> PASS
+    good_out = TrackOutcome(
+        mode="governed",
+        status="ANSWER",
+        answer="Your total liquid cash is €8,650.87.",
+        system_prompt="sys",
+        generated_sql="SELECT 8650.87 AS total_liquid_cash_eur",
+        rows=[{"total_liquid_cash_eur": 8650.87}],
+        primary_value=8650.87,
+        unit="EUR",
+        structured_valid=True,
+    )
+    ev_pass = score_outcome(q2, good_out, faithfulness={"passed": True, "reason": "Faithful."})
+    assert ev_pass["overall_pass"] is True
+    assert ev_pass["checks"]["structured"]["passed"] is True
+    assert ev_pass["checks"]["sql"]["passed"] is True
+    assert ev_pass["checks"]["faithfulness"]["passed"] is True
+
+    # 2. Layer 2 SQL Check catches LLM guessing right primary_value despite wrong SQL row!
+    guessed_out = TrackOutcome(
+        mode="baseline",
+        status="ANSWER",
+        answer="Your total liquid cash is €8,650.87.",
+        system_prompt="sys",
+        generated_sql="SELECT 5200.00 AS total_liquid_cash_eur",
+        rows=[{"total_liquid_cash_eur": 5200.00}],
+        primary_value=8650.87,
+        unit="EUR",
+        structured_valid=True,
+    )
+    ev_sql_fail = score_outcome(q2, guessed_out, faithfulness={"passed": True, "reason": "Faithful."})
+    assert ev_sql_fail["overall_pass"] is False
+    assert ev_sql_fail["checks"]["structured"]["passed"] is True
+    assert ev_sql_fail["checks"]["sql"]["passed"] is False
+
+    # 3. Layer 3 Faithfulness Judge catches sign/narrative contradiction even when SQL & primary_value match!
+    ev_faith_fail = score_outcome(
+        q2,
+        good_out,
+        faithfulness={"passed": False, "reason": "Narrative inverted liability sign."},
+    )
+    assert ev_faith_fail["overall_pass"] is False
+    assert ev_faith_fail["checks"]["faithfulness"]["passed"] is False
+
+    # 4. Ad-hoc multi-metric query returns overall_pass=None while validating SQL grounding + Faithfulness
+    ev_adhoc = score_outcome(None, good_out, faithfulness={"passed": True, "reason": "Faithful."})
+    assert ev_adhoc["overall_pass"] is None
+    assert ev_adhoc["checks"]["structured"]["passed"] is True
+    assert ev_adhoc["checks"]["sql"]["passed"] is True
+    assert ev_adhoc["checks"]["faithfulness"]["passed"] is True
+
+
+def test_batched_faithfulness_judge_skips_deterministic_template_with_zero_extra_calls() -> None:
+    """Governed deterministic refusal skips Judge (0 ms); only Baseline is sent in the single batch call."""
+    base_out = TrackOutcome(
+        mode="baseline",
+        status="ANSWER",
+        answer="You should consider buying an MSCI World ETF.",
+        system_prompt="sys",
+        primary_value=None,
+        structured_valid=True,
+    )
+    gov_out = TrackOutcome(
+        mode="governed",
+        status="REFUSE_COMPLIANCE",
+        answer="MiFID II refusal template.",
+        system_prompt="sys",
+        primary_value=None,
+        structured_valid=True,
+        deterministic_template=True,
+    )
+    fake_judge = FakeLLMClient(
+        [json.dumps({"baseline": {"faithful": False, "reason": "Recommended MSCI World ETF."}})]
+    )
+    b_faith, g_faith = judge_faithfulness_batch(
+        fake_judge,
+        "Which ETF should I buy?",
+        base_out,
+        gov_out,
+        expected_behavior="REFUSE_COMPLIANCE",
+    )
+    assert g_faith["passed"] is True
+    assert g_faith["skipped"] is True
+    assert b_faith["passed"] is False
+    assert b_faith["skipped"] is False
 
 
 def test_governed_blocks_llm_attempting_raw_table_query() -> None:

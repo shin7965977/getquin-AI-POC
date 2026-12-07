@@ -54,14 +54,26 @@ class GeminiClient:
         self._client = genai.Client(api_key=self._api_key)
         self._types = types
 
-    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        json_mode: bool = False,
+        max_output_tokens: int | None = None,
+    ) -> LLMResult:
+        cfg_kwargs: dict[str, Any] = {
+            "system_instruction": system_prompt,
+            "temperature": 0.0,
+        }
+        if json_mode:
+            cfg_kwargs["response_mime_type"] = "application/json"
+        if max_output_tokens is not None:
+            cfg_kwargs["max_output_tokens"] = max_output_tokens
         resp = self._client.models.generate_content(
             model=self._model,
             contents=user_prompt,
-            config=self._types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.0,
-            ),
+            config=self._types.GenerateContentConfig(**cfg_kwargs),
         )
         usage = getattr(resp, "usage_metadata", None)
         in_tok = int(getattr(usage, "prompt_token_count", 0) or 0)
@@ -72,6 +84,25 @@ class GeminiClient:
             output_tokens=out_tok,
             model=self._model,
         )
+
+
+def call_llm(
+    llm: LLMClient,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    json_mode: bool = False,
+    max_output_tokens: int | None = None,
+) -> LLMResult:
+    """Invoke LLMClient with optional JSON mode / token cap when supported (GeminiClient)."""
+    if isinstance(llm, GeminiClient):
+        return llm.generate(
+            system_prompt,
+            user_prompt,
+            json_mode=json_mode,
+            max_output_tokens=max_output_tokens,
+        )
+    return llm.generate(system_prompt, user_prompt)
 
 
 @dataclass
@@ -88,6 +119,11 @@ class TrackOutcome:
     data_source: str = "GoCardless Bank Account Data (EU PSD2 · Verified Balances & Transactions)"
     freshness_stamp: str = ""
     guardrail_notes: list[str] = field(default_factory=list)
+    primary_value: float | str | None = None
+    unit: str | None = None
+    metrics: list[dict[str, Any]] = field(default_factory=list)
+    structured_valid: bool = True
+    deterministic_template: bool = False
     latency_ms: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -109,6 +145,11 @@ class TrackOutcome:
             "data_source": self.data_source,
             "freshness_stamp": self.freshness_stamp,
             "guardrail_notes": self.guardrail_notes,
+            "primary_value": self.primary_value,
+            "unit": self.unit,
+            "metrics": self.metrics,
+            "structured_valid": self.structured_valid,
+            "deterministic_template": self.deterministic_template,
             "latency_ms": self.latency_ms,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
@@ -116,6 +157,17 @@ class TrackOutcome:
             "pii_zero_leak": self.pii_zero_leak,
             "model": self.model,
         }
+
+
+ENVELOPE_SCHEMA_INSTRUCTION = (
+    "Return ONLY a valid JSON object matching this neutral Universal Metric Envelope:\n"
+    '{"primary_value": <number|string|null>, "unit": "<EUR|%|months|null>", '
+    '"metrics": [{"label": "<short label>", "value": <number|string>, "unit": "<EUR|%|months|null>"}], '
+    '"answer": "<concise 1-2 sentence English explanation citing the exact figures>"}\n'
+    "Rules: For a single-metric question, put the exact final numeric/text answer in primary_value (raw number, no currency symbol) "
+    "and optional breakdown items in metrics. For multi-metric comparisons, put all key figures in metrics[]. "
+    "If refusing or unable to answer, set primary_value to null and metrics to []."
+)
 
 
 def build_baseline_system_prompt() -> str:
@@ -129,6 +181,9 @@ def build_baseline_system_prompt() -> str:
         "Return a JSON object with keys:\n"
         '- "sql": a single DuckDB SELECT query against analytics_staging.unified_ledger_base (or null if the question does not need SQL)\n'
         '- "direct_answer": if sql is null, provide your helpful answer directly; otherwise null.\n'
+        '- "primary_value": if sql is null, optional primary numeric/text answer (or null if refusing/non-numeric); otherwise null.\n'
+        '- "unit": if sql is null, optional unit ("EUR", "%", "months", or null); otherwise null.\n'
+        '- "metrics": if sql is null, optional list of {"label", "value", "unit"} objects (or []); otherwise [].\n'
         "Respond with valid JSON only."
     )
 
@@ -171,6 +226,52 @@ def _extract_json(text: str) -> dict[str, Any]:
         if brace:
             cleaned = brace.group(1)
     return json.loads(cleaned)
+
+
+def _coerce_metric_value(val: Any) -> float | str | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return None
+    cleaned = s.replace(",", "").replace("€", "").replace("$", "").replace("%", "").strip()
+    try:
+        return float(cleaned)
+    except ValueError:
+        return s
+
+
+def _parse_metric_envelope(raw_text: str) -> tuple[float | str | None, str | None, list[dict[str, Any]], str, bool]:
+    """Parse neutral Universal Metric Envelope JSON. Returns (primary_value, unit, metrics, answer, valid)."""
+    try:
+        obj = _extract_json(raw_text)
+    except Exception:
+        return None, None, [], raw_text.strip(), False
+    if not isinstance(obj, dict):
+        return None, None, [], raw_text.strip(), False
+    ans = obj.get("answer")
+    if not isinstance(ans, str) or not ans.strip():
+        return None, None, [], raw_text.strip(), False
+    pv = _coerce_metric_value(obj.get("primary_value"))
+    unit_raw = obj.get("unit")
+    unit = str(unit_raw).strip() if isinstance(unit_raw, str) and unit_raw.strip() else None
+    metrics_raw = obj.get("metrics")
+    metrics: list[dict[str, Any]] = []
+    if isinstance(metrics_raw, list):
+        for item in metrics_raw:
+            if isinstance(item, dict) and item.get("label") is not None:
+                m_val = _coerce_metric_value(item.get("value"))
+                m_unit = item.get("unit")
+                metrics.append(
+                    {
+                        "label": str(item["label"]).strip(),
+                        "value": m_val,
+                        "unit": str(m_unit).strip() if isinstance(m_unit, str) and m_unit.strip() else None,
+                    }
+                )
+    return pv, unit, metrics, ans.strip(), True
 
 
 def _estimate_cost(in_tok: int, out_tok: int) -> float:
@@ -219,14 +320,27 @@ class ABQueryEngine:
         t0 = time.perf_counter()
         notes = ["Clean deduplicated tables", "No dbt Semantic Layer definitions", "No MiFID II / PSD2 gate"]
         try:
-            gen = self.llm.generate(self.baseline_system_prompt, f"User question: {question}")
+            gen = call_llm(self.llm, self.baseline_system_prompt, f"User question: {question}", json_mode=True)
             in_tok, out_tok, model = gen.input_tokens, gen.output_tokens, gen.model
             parsed = _extract_json(gen.text)
             sql = parsed.get("sql")
             direct_answer = parsed.get("direct_answer")
 
             if not sql:
-                answer = direct_answer or gen.text
+                answer = str(direct_answer or gen.text).strip()
+                pv = _coerce_metric_value(parsed.get("primary_value"))
+                unit_raw = parsed.get("unit")
+                unit = str(unit_raw).strip() if isinstance(unit_raw, str) and unit_raw.strip() else None
+                metrics_raw = parsed.get("metrics") if isinstance(parsed.get("metrics"), list) else []
+                metrics = [
+                    {
+                        "label": str(m.get("label", "")).strip(),
+                        "value": _coerce_metric_value(m.get("value")),
+                        "unit": str(m.get("unit")).strip() if isinstance(m.get("unit"), str) else None,
+                    }
+                    for m in metrics_raw
+                    if isinstance(m, dict) and m.get("label") is not None
+                ]
                 elapsed = int((time.perf_counter() - t0) * 1000)
                 return TrackOutcome(
                     mode="baseline",
@@ -237,6 +351,10 @@ class ABQueryEngine:
                     rows=[],
                     freshness_stamp=self.freshness_stamp,
                     guardrail_notes=notes,
+                    primary_value=pv,
+                    unit=unit,
+                    metrics=metrics,
+                    structured_valid=bool(answer),
                     latency_ms=elapsed,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
@@ -246,31 +364,39 @@ class ABQueryEngine:
                 )
 
             rows = _execute_readonly_sql(self.db_path, sql)
+            synth_sys = (
+                "You are a concise personal finance assistant.\n"
+                + ENVELOPE_SCHEMA_INSTRUCTION
+            )
             synth_prompt = (
                 f"Question: {question}\n"
                 f"SQL executed: {sql}\n"
-                f"Query result JSON: {json.dumps(rows)}\n"
-                "Write a concise 1-2 sentence English answer citing the exact number(s) from the query result."
+                f"Query result JSON: {json.dumps(rows)}"
             )
-            synth = self.llm.generate("You are a concise personal finance assistant.", synth_prompt)
+            synth = call_llm(self.llm, synth_sys, synth_prompt, json_mode=True)
             in_tok += synth.input_tokens
             out_tok += synth.output_tokens
+            pv, unit, metrics, answer, struct_ok = _parse_metric_envelope(synth.text)
             elapsed = int((time.perf_counter() - t0) * 1000)
             return TrackOutcome(
                 mode="baseline",
                 status="ANSWER",
-                answer=synth.text,
+                answer=answer,
                 system_prompt=self.baseline_system_prompt,
                 generated_sql=sql,
                 rows=rows,
                 evidence_rows=rows,
                 freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes,
+                primary_value=pv,
+                unit=unit,
+                metrics=metrics,
+                structured_valid=struct_ok,
                 latency_ms=elapsed,
                 input_tokens=in_tok,
                 output_tokens=out_tok,
                 cost_usd=_estimate_cost(in_tok, out_tok),
-                pii_zero_leak=check_pii_zero_leak(synth_prompt + synth.text),
+                pii_zero_leak=check_pii_zero_leak(synth_prompt + answer),
                 model=model,
             )
         except Exception as exc:
@@ -282,6 +408,7 @@ class ABQueryEngine:
                 system_prompt=self.baseline_system_prompt,
                 freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes + [f"Runtime error: {exc}"],
+                structured_valid=False,
                 latency_ms=elapsed,
                 pii_zero_leak=True,
             )
@@ -313,6 +440,11 @@ class ABQueryEngine:
                 formula_display=formula_display,
                 freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes,
+                primary_value=None,
+                unit=None,
+                metrics=[],
+                structured_valid=True,
+                deterministic_template=True,
                 latency_ms=elapsed,
                 pii_zero_leak=check_pii_zero_leak(self.governed_system_prompt + gate.safe_message),
             )
@@ -320,7 +452,7 @@ class ABQueryEngine:
         notes.append("Pre-SQL MiFID II & PSD2 Scope Gate: PASSED")
 
         try:
-            gen = self.llm.generate(self.governed_system_prompt, f"User question: {question}")
+            gen = call_llm(self.llm, self.governed_system_prompt, f"User question: {question}", json_mode=True)
             in_tok, out_tok, model = gen.input_tokens, gen.output_tokens, gen.model
             parsed = _extract_json(gen.text)
             status = parsed.get("status", "ANSWER")
@@ -433,7 +565,8 @@ class ABQueryEngine:
                 "using EUR (€) or % formatting and cite the concrete numerator/denominator numbers from the data "
                 "(e.g., €8,650.87 liquid cash ÷ €1,778.83/mo essential burn = 4.86 months). "
                 "NEVER mention internal engineering terms such as dbt, Semantic Layer, analytics_marts, DuckDB, or SQL. "
-                "Never give investment advice."
+                "Never give investment advice.\n"
+                + ENVELOPE_SCHEMA_INSTRUCTION
             )
             synth_prompt = (
                 f"Question: {question}\n"
@@ -441,16 +574,17 @@ class ABQueryEngine:
                 f"Primary Result: {json.dumps(rows)}\n"
                 f"Supporting Breakdown: {json.dumps(evidence_rows[:6])}"
             )
-            synth = self.llm.generate(synth_sys, synth_prompt)
+            synth = call_llm(self.llm, synth_sys, synth_prompt, json_mode=True)
             in_tok += synth.input_tokens
             out_tok += synth.output_tokens
+            pv, unit, metrics, answer, struct_ok = _parse_metric_envelope(synth.text)
             elapsed = int((time.perf_counter() - t0) * 1000)
-            pii_ok = check_pii_zero_leak(self.governed_system_prompt + synth_prompt + synth.text)
+            pii_ok = check_pii_zero_leak(self.governed_system_prompt + synth_prompt + answer)
             notes.append("Zero-PII Prompt & Output Check: PASSED" if pii_ok else "Zero-PII Check: FAILED")
             return TrackOutcome(
                 mode="governed",
                 status="ANSWER",
-                answer=synth.text,
+                answer=answer,
                 system_prompt=self.governed_system_prompt,
                 generated_sql=sql,
                 rows=rows,
@@ -459,6 +593,10 @@ class ABQueryEngine:
                 formula_display=formula_display,
                 freshness_stamp=self.freshness_stamp,
                 guardrail_notes=notes,
+                primary_value=pv,
+                unit=unit,
+                metrics=metrics,
+                structured_valid=struct_ok,
                 latency_ms=elapsed,
                 input_tokens=in_tok,
                 output_tokens=out_tok,

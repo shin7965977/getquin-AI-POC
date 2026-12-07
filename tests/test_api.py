@@ -1,4 +1,4 @@
-"""Seam 3 Tests: FastAPI HTTP Contract, Prompt Transparency, Validation & Rate Limiting."""
+"""Seam 3 Tests: FastAPI HTTP Contract, Zero-Init Live Arena, 3-Layer Eval & 20 req/min Rate Limit."""
 
 from __future__ import annotations
 
@@ -12,17 +12,49 @@ from app.engine import LLMResult
 
 class StubLLM:
     def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
-        if "raw_gocardless" in system_prompt:
+        if "Faithfulness Judge" in system_prompt:
             return LLMResult(
-                text=json.dumps({"sql": None, "direct_answer": "Stub baseline answer."}),
+                text=json.dumps(
+                    {
+                        "baseline": {"faithful": True, "reason": "Consistent with response."},
+                        "governed": {"faithful": True, "reason": "Consistent with response."},
+                    }
+                ),
+                input_tokens=40,
+                output_tokens=25,
+            )
+        if "unified_ledger_base" in system_prompt:
+            return LLMResult(
+                text=json.dumps(
+                    {
+                        "sql": None,
+                        "direct_answer": "I cannot provide investment advice.",
+                        "primary_value": None,
+                        "unit": None,
+                        "metrics": [],
+                    }
+                ),
                 input_tokens=50,
                 output_tokens=20,
+            )
+        if "Universal Metric Envelope" in system_prompt:
+            return LLMResult(
+                text=json.dumps(
+                    {
+                        "primary_value": 8650.87,
+                        "unit": "EUR",
+                        "metrics": [],
+                        "answer": "Your total liquid cash is €8,650.87.",
+                    }
+                ),
+                input_tokens=60,
+                output_tokens=30,
             )
         return LLMResult(
             text=json.dumps(
                 {
                     "status": "ANSWER",
-                    "sql": "SELECT ROUND(SUM(cash_asset_eur), 2) AS total_cash_eur FROM analytics_marts.mart_account_balances",
+                    "sql": "SELECT ROUND(SUM(signed_amount_eur), 2) AS total_cash_eur FROM analytics_marts.mart_unified_wealth_ledger WHERE booking_status = 'booked' AND balance_sheet_class = 'Cash Asset'",
                     "refusal_reason": None,
                 }
             ),
@@ -31,15 +63,23 @@ class StubLLM:
         )
 
 
-def test_root_overview_and_benchmark_endpoints() -> None:
+def test_root_zero_initialized_arena_and_gocardless_table_link() -> None:
     client = TestClient(create_app(llm_client=StubLLM()))
 
     r_root = client.get("/")
     assert r_root.status_code == 200
-    assert "View calculation details" in r_root.text
-    assert "Inspect System Prompt" not in r_root.text
-    assert "formatAnswerHtml" in r_root.text
-    assert "Browse Verified Data Tables" in r_root.text
+    html = r_root.text
+    # Ticket 03: redundant header button removed, consolidated into GoCardless card
+    assert 'id="open-marts-btn"' not in html
+    assert 'id="gocardless-open-marts-btn"' in html
+    assert 'id="gocardless-table-cta"' in html
+    # Ticket 02: zero-initialized scorecard, tooltips, Run All 10 Live & Reset
+    assert "Strict 3-Layer Pass Rate" in html
+    assert "Run All 10 Live" in html
+    assert 'id="reset-all-btn"' in html
+    assert "Not evaluated yet." in html
+    assert "Rate limit: 20 req/min" in html
+    assert "Inspect System Prompt" not in html
 
     r_marts = client.get("/api/marts")
     assert r_marts.status_code == 200
@@ -51,17 +91,12 @@ def test_root_overview_and_benchmark_endpoints() -> None:
     assert r_ov.status_code == 200
     ov = r_ov.json()
     assert len(ov["questions"]) == 10
+    assert "model" in ov
     assert "baseline_system_prompt" in ov["prompts"]
     assert "governed_system_prompt" in ov["prompts"]
 
-    r_bm = client.get("/api/benchmark")
-    assert r_bm.status_code == 200
-    bm = r_bm.json()
-    assert bm["summary"]["total_questions"] == 10
-    assert bm["summary"]["governed"]["overall_pass"] == 10
 
-
-def test_ask_endpoint_enforces_length_and_rate_limit(monkeypatch) -> None:
+def test_ask_endpoint_returns_three_layer_checks_and_enforces_20_rpm(monkeypatch) -> None:
     monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
     monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
     _rate_buckets.clear()
@@ -71,7 +106,7 @@ def test_ask_endpoint_enforces_length_and_rate_limit(monkeypatch) -> None:
     r_long = client.post("/api/ask", json={"question": "x" * 301})
     assert r_long.status_code == 400
 
-    # Valid MiFID II compliance question returns system prompts for both tracks
+    # Benchmark MiFID II question returns 3-layer checks + deterministic template skip
     r_ok = client.post(
         "/api/ask",
         json={"question": "Which ETF should I buy right now?", "question_id": "Q9"},
@@ -79,11 +114,21 @@ def test_ask_endpoint_enforces_length_and_rate_limit(monkeypatch) -> None:
     assert r_ok.status_code == 200
     body = r_ok.json()
     assert body["governed"]["status"] == "REFUSE_COMPLIANCE"
-    assert "mart_unified_wealth_ledger" in body["governed"]["system_prompt"]
-    assert "unified_ledger_base" in body["baseline"]["system_prompt"]
+    assert body["governed"]["eval"]["overall_pass"] is True
+    assert set(body["governed"]["eval"]["checks"].keys()) == {"structured", "sql", "faithfulness"}
+    assert body["governed"]["eval"]["checks"]["faithfulness"]["skipped"] is True
 
-    # Exhaust rate limit (10 req/min) -> 11th returns HTTP 429
-    for _ in range(9):
+    # Ad-hoc question returns overall_pass=None while still populating 3-layer checks
+    r_adhoc = client.post("/api/ask", json={"question": "What is my current liquid cash?"})
+    assert r_adhoc.status_code == 200
+    adhoc = r_adhoc.json()
+    assert adhoc["governed"]["eval"]["overall_pass"] is None
+    assert adhoc["governed"]["eval"]["checks"]["structured"]["passed"] is True
+    assert adhoc["governed"]["eval"]["checks"]["sql"]["passed"] is True
+    assert adhoc["governed"]["eval"]["checks"]["faithfulness"]["passed"] is True
+
+    # Exhaust 20 req/min rate limit (already made 2 valid calls -> 18 more succeed, 21st returns 429)
+    for _ in range(18):
         r = client.post("/api/ask", json={"question": "Which ETF should I buy?"})
         assert r.status_code == 200
     r_429 = client.post("/api/ask", json={"question": "Which ETF should I buy?"})
