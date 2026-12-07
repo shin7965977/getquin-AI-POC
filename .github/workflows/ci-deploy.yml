@@ -1,0 +1,88 @@
+name: CI & Vercel Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Pipeline (dlt + dbt) & Guardrail Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify no .env file is committed (secret hygiene)
+        run: |
+          if git ls-files --error-unmatch .env 2>/dev/null; then
+            echo "::error::.env file must NEVER be committed to git!"
+            exit 1
+          fi
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Rebuild GoCardless dlt -> DuckDB -> dbt Semantic Layer
+        run: |
+          python -m pipeline.ingest_dlt
+          dbt build --project-dir dbt_project --profiles-dir dbt_project
+          python -m pipeline.export_semantic_manifest
+
+      - name: Run deterministic Seam 1-3 pytest suite (offline)
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          LANGFUSE_PUBLIC_KEY: ""
+          LANGFUSE_SECRET_KEY: ""
+        run: python -m pytest -v tests/
+
+  deploy-vercel:
+    name: Deploy FastAPI A/B Arena to Vercel
+    needs: verify
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Deploy to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VERCEL_TOKEN:-}" ]; then
+            echo "VERCEL_TOKEN not set; skipping Vercel deployment."
+            exit 0
+          fi
+          npx --yes vercel@latest link --yes --project getquin-ai-poc --token "$VERCEL_TOKEN"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            DEPLOY_URL=$(npx --yes vercel@latest deploy --yes --token "$VERCEL_TOKEN")
+            ENV_LABEL="Preview (PR #${{ github.event.pull_request.number }})"
+          else
+            DEPLOY_URL=$(npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN")
+            ENV_LABEL="Production"
+          fi
+          echo "Deployed (${ENV_LABEL}): ${DEPLOY_URL}"
+          {
+            echo "### getquin AI POC Vercel Deployment (${ENV_LABEL})"
+            echo "- Live URL: ${DEPLOY_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"

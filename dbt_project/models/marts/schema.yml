@@ -1,0 +1,55 @@
+version: 2
+
+models:
+  - name: mart_account_balances
+    description: "Zero-PII deduplicated closingBooked account balances separating Cash Assets from Liabilities."
+    columns:
+      - name: account_fingerprint
+        tests:
+          - unique
+          - not_null
+      - name: balance_sheet_class
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Cash Asset', 'Liability']
+      - name: cash_asset_eur
+        tests:
+          - not_null
+      - name: liability_eur
+        tests:
+          - not_null
+
+  - name: mart_monthly_cashflow
+    description: "Monthly booked external inflows, outflows, and net cashflow excluding internal transfers and pending holds."
+    columns:
+      - name: year_month
+        tests:
+          - unique
+          - not_null
+      - name: net_cashflow_eur
+        tests:
+          - not_null
+
+  - name: mart_transactions_clean
+    description: "Zero-PII deduplicated booked external transactions for category spend analysis."
+    columns:
+      - name: transaction_id
+        tests:
+          - unique
+          - not_null
+      - name: spend_amount_eur
+        tests:
+          - not_null
+
+  - name: mart_recurring_expenses
+    description: "True recurring bills appearing in at least 2 distinct months (excludes one-time purchases)."
+    columns:
+      - name: merchant_name
+        tests:
+          - unique
+          - not_null
+      - name: total_3m_spend_eur
+        tests:
+          - not_null

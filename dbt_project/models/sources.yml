@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: raw_gocardless
+    schema: raw_gocardless
+    tables:
+      - name: raw_accounts
+      - name: raw_balances
+      - name: raw_transactions

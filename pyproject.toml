@@ -1,0 +1,17 @@
+[project]
+name = "getquin-ai-poc"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "duckdb>=1.1.0",
+    "sqlglot>=25.0.0",
+    "google-genai>=1.0.0",
+    "langfuse>=2.50.0",
+    "python-dotenv>=1.0.0",
+    "pydantic>=2.8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

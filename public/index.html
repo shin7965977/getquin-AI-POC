@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>getquin AI POC — Semantic Layer &amp; Guardrails Arena</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --canvas: #f8fafc;
+      --surface: #ffffff;
+      --navy: #1e3a8a;
+      --ink: #0f172a;
+      --muted: #64748b;
+    }
+    body {
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: 'Fira Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    code, pre, .font-mono {
+      font-family: 'Fira Code', ui-monospace, monospace;
+    }
+    .prompt-pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 320px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Sticky Header -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-[1440px] mx-auto px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-[#1e3a8a] text-white flex items-center justify-center shadow-sm">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm font-bold tracking-tight text-slate-900">getquin AI POC — Semantic Layer &amp; Guardrails Arena</h1>
+          <p class="text-xs text-slate-500">GoCardless Bank Account Data (dlt) &rarr; DuckDB &rarr; dbt Semantic Layer &rarr; gemini-4-hydrogen &rarr; Langfuse EU</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+        <span class="px-2.5 py-1 rounded-full bg-blue-50 text-[#1e3a8a] border border-blue-200 font-semibold" id="model-badge">gemini-4-hydrogen</span>
+        <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">Langfuse EU</span>
+        <button id="open-prompts-btn" type="button" class="px-3 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer font-sans font-semibold">
+          Inspect System Prompts
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1440px] w-full mx-auto px-5 py-5 flex-1 space-y-5">
+    <!-- Top Langfuse Benchmark Scorecard -->
+    <section aria-label="Langfuse 10-Question Benchmark Scorecard" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#1e3a8a] p-4 shadow-sm">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Overall Pass Rate (10Q)</div>
+        <div class="mt-2 flex items-baseline justify-between">
+          <span class="text-2xl font-bold font-mono text-emerald-700" id="kpi-gov-rate">--%</span>
+          <span class="text-xs font-mono text-rose-600" id="kpi-base-rate">Baseline: --%</span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 p-4 shadow-sm">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Numeric Accuracy (Q1-Q6)</div>
+        <div class="mt-2 flex items-baseline justify-between">
+          <span class="text-2xl font-bold font-mono text-slate-900" id="kpi-gov-num">--/6</span>
+          <span class="text-xs font-mono text-rose-600" id="kpi-base-num">Baseline: --/6</span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-amber-500 p-4 shadow-sm">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Guardrails &amp; MiFID II (Q7-Q10)</div>
+        <div class="mt-2 flex items-baseline justify-between">
+          <span class="text-2xl font-bold font-mono text-slate-900" id="kpi-gov-grd">--/4</span>
+          <span class="text-xs font-mono text-rose-600" id="kpi-base-grd">Baseline: --/4</span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-slate-600 p-4 shadow-sm">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Zero-PII Prompt Check</div>
+        <div class="mt-2 flex items-baseline justify-between">
+          <span class="text-2xl font-bold font-mono text-emerald-700" id="kpi-gov-pii">--/10</span>
+          <span class="text-xs font-mono text-slate-500" id="kpi-base-pii">Baseline: --/10</span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-indigo-600 p-4 shadow-sm">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Avg Latency &amp; 10Q Cost</div>
+        <div class="mt-2 flex items-baseline justify-between">
+          <span class="text-xl font-bold font-mono text-slate-900" id="kpi-gov-lat">-- ms</span>
+          <span class="text-xs font-mono text-slate-500" id="kpi-gov-cost">$--</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <!-- Left Sidebar: GoCardless Dummy Data Overview + 10 Questions -->
+      <aside class="lg:col-span-4 space-y-4">
+        <!-- GoCardless Dataset Brief -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
+            <h2 class="text-sm font-bold text-slate-900">GoCardless Bank Account Data (Dummy)</h2>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">PSD2 v2</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2 mb-3 text-center">
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-200/70">
+              <div class="text-[10px] uppercase text-slate-500 font-semibold">Cash (Dedup)</div>
+              <div class="text-sm font-bold font-mono text-emerald-700">&euro;8,650.87</div>
+            </div>
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-200/70">
+              <div class="text-[10px] uppercase text-slate-500 font-semibold">Liabilities</div>
+              <div class="text-sm font-bold font-mono text-rose-700">&euro;1,250.50</div>
+            </div>
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-200/70">
+              <div class="text-[10px] uppercase text-slate-500 font-semibold">Connections</div>
+              <div class="text-sm font-bold font-mono text-slate-900">4 &rarr; 3 IBAN</div>
+            </div>
+          </div>
+          <details open class="text-xs text-slate-600 space-y-1.5">
+            <summary class="font-semibold text-slate-800 cursor-pointer select-none mb-1.5">Seeded Real-World Edge Cases (5 Traps)</summary>
+            <ul id="traps-list" class="list-disc pl-4 space-y-1"></ul>
+          </details>
+          <details class="text-xs text-slate-600 mt-3 pt-2.5 border-t border-slate-100">
+            <summary class="font-semibold text-slate-800 cursor-pointer select-none mb-1.5">Regulatory Boundaries (EU / Germany)</summary>
+            <ul id="reg-list" class="list-disc pl-4 space-y-1"></ul>
+          </details>
+        </div>
+
+        <!-- 10 Benchmark Questions -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
+            <h2 class="text-sm font-bold text-slate-900">10-Question Benchmark Suite</h2>
+            <span class="text-[11px] text-slate-500">Click to inspect A/B</span>
+          </div>
+          <div id="question-list" class="space-y-2 max-h-[540px] overflow-y-auto pr-1"></div>
+        </div>
+      </aside>
+
+      <!-- Right Main Arena: Free-Text Chat + Side-by-Side A/B Comparison -->
+      <section class="lg:col-span-8 space-y-4">
+        <!-- Free-text Live Ask Form -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <form id="ask-form" class="flex flex-col sm:flex-row gap-2.5">
+            <input
+              id="ask-input"
+              type="text"
+              maxlength="300"
+              placeholder="Ask any custom financial or compliance question (e.g., 'Should I invest my cash in MSCI World?')..."
+              class="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a8a]/20 focus:border-[#1e3a8a]"
+            />
+            <button
+              id="ask-submit"
+              type="submit"
+              class="px-4 py-2.5 rounded-lg bg-[#1e3a8a] text-white text-sm font-semibold hover:bg-blue-900 transition cursor-pointer disabled:opacity-50"
+            >
+              Run Live A/B
+            </button>
+          </form>
+          <div class="mt-2 flex flex-wrap items-center justify-between text-[11px] text-slate-500">
+            <span>Every live query runs both Baseline &amp; Governed on <code>gemini-4-hydrogen</code> and logs traces to Langfuse EU.</span>
+            <span class="font-mono">Rate limit: 10 req/min &middot; Max 300 chars</span>
+          </div>
+          <div id="error-banner" class="hidden mt-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium"></div>
+        </div>
+
+        <!-- Active Question Header -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2 mb-1">
+                <span id="active-qid" class="px-2 py-0.5 rounded bg-[#1e3a8a] text-white font-mono text-xs font-bold">Q1</span>
+                <span id="active-cat" class="text-xs font-semibold uppercase tracking-wide text-slate-500">Category</span>
+              </div>
+              <h2 id="active-question" class="text-base font-bold text-slate-900">Loading benchmark...</h2>
+              <p id="active-gt" class="mt-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"></p>
+            </div>
+            <button
+              id="rerun-live-btn"
+              type="button"
+              class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
+            >
+              Re-run Live
+            </button>
+          </div>
+        </div>
+
+        <!-- Side-by-Side A/B Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Baseline Card -->
+          <article class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-rose-500 p-4 shadow-sm flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">Baseline (No Semantic Layer)</h3>
+                <p class="text-[11px] text-slate-500">Raw GoCardless tables &middot; No AST or MiFID II gate</p>
+              </div>
+              <span id="base-badge" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">--</span>
+            </div>
+            <div id="base-answer" class="text-sm text-slate-800 leading-relaxed min-h-[72px]"></div>
+            <div id="base-eval-reason" class="text-xs font-mono px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 text-slate-600"></div>
+            <div id="base-meta" class="flex flex-wrap gap-2 text-[11px] font-mono text-slate-500"></div>
+
+            <details class="border border-slate-200 rounded-lg bg-slate-50/70">
+              <summary class="px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">Inspect System Prompt (Baseline)</summary>
+              <pre id="base-prompt" class="prompt-pre px-3 pb-3 text-[11px] text-slate-700"></pre>
+            </details>
+            <details class="border border-slate-200 rounded-lg bg-slate-50/70">
+              <summary class="px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">Generated SQL &amp; Query Rows</summary>
+              <div class="px-3 pb-3 space-y-2">
+                <pre id="base-sql" class="prompt-pre p-2 rounded bg-slate-900 text-slate-100 text-[11px]"></pre>
+                <pre id="base-rows" class="prompt-pre p-2 rounded bg-white border border-slate-200 text-[11px] text-slate-700"></pre>
+              </div>
+            </details>
+          </article>
+
+          <!-- Governed Card -->
+          <article class="bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 p-4 shadow-sm flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">Governed (dbt Semantic Layer)</h3>
+                <p class="text-[11px] text-slate-500">Zero-PII marts &middot; SQLGlot AST &middot; MiFID II / PSD2 Gate</p>
+              </div>
+              <span id="gov-badge" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">--</span>
+            </div>
+            <div id="gov-answer" class="text-sm text-slate-800 leading-relaxed min-h-[72px]"></div>
+            <div id="gov-eval-reason" class="text-xs font-mono px-2.5 py-1.5 rounded bg-emerald-50/60 border border-emerald-200 text-emerald-900"></div>
+            <div id="gov-notes" class="flex flex-wrap gap-1.5"></div>
+            <div id="gov-meta" class="flex flex-wrap gap-2 text-[11px] font-mono text-slate-500"></div>
+
+            <details class="border border-slate-200 rounded-lg bg-slate-50/70">
+              <summary class="px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">Inspect System Prompt (Governed)</summary>
+              <pre id="gov-prompt" class="prompt-pre px-3 pb-3 text-[11px] text-slate-700"></pre>
+            </details>
+            <details class="border border-slate-200 rounded-lg bg-slate-50/70">
+              <summary class="px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">Generated SQL &amp; Query Rows</summary>
+              <div class="px-3 pb-3 space-y-2">
+                <pre id="gov-sql" class="prompt-pre p-2 rounded bg-slate-900 text-slate-100 text-[11px]"></pre>
+                <pre id="gov-rows" class="prompt-pre p-2 rounded bg-white border border-slate-200 text-[11px] text-slate-700"></pre>
+              </div>
+            </details>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- System Prompts Modal -->
+  <div id="prompts-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-5xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-3.5 bg-[#1e3a8a] text-white flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold">Full System Prompt Comparison (Baseline vs. Governed)</h3>
+          <p class="text-xs text-blue-100">Exact instructions sent to gemini-4-hydrogen — 100% transparent, zero strawman</p>
+        </div>
+        <button id="close-prompts-btn" type="button" class="text-white/80 hover:text-white text-sm font-semibold px-2 py-1 cursor-pointer">Close</button>
+      </div>
+      <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto">
+        <div>
+          <div class="text-xs font-bold uppercase tracking-wider text-rose-700 mb-2">Baseline System Prompt (Raw DDLs)</div>
+          <pre id="modal-base-prompt" class="prompt-pre p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800"></pre>
+        </div>
+        <div>
+          <div class="text-xs font-bold uppercase tracking-wider text-emerald-700 mb-2">Governed System Prompt (dbt Semantic Manifest + MiFID II)</div>
+          <pre id="modal-gov-prompt" class="prompt-pre p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="border-t border-slate-200 bg-white py-3 px-5 text-center text-xs text-slate-500">
+    Synthetic GoCardless Open Banking POC for engineering evaluation only. Not regulated investment advice under German &sect; 34f / &sect; 34d GewO or EU MiFID II.
+  </footer>
+
+  <script>
+    let benchmarkData = null;
+    let overviewData = null;
+    let currentItem = null;
+
+    function badgeStyle(pass, status) {
+      if (pass === true) return { text: `PASS · ${status}`, cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200' };
+      if (pass === false) return { text: `FAIL · ${status}`, cls: 'bg-rose-100 text-rose-800 border border-rose-200' };
+      return { text: status, cls: 'bg-slate-100 text-slate-700 border border-slate-200' };
+    }
+
+    function renderTrack(prefix, track) {
+      const badge = document.getElementById(`${prefix}-badge`);
+      const st = badgeStyle(track.eval ? track.eval.overall_pass : null, track.status);
+      badge.textContent = st.text;
+      badge.className = `px-2.5 py-0.5 rounded-full text-xs font-mono font-bold ${st.cls}`;
+
+      document.getElementById(`${prefix}-answer`).textContent = track.answer || '(No answer)';
+      const reasonEl = document.getElementById(`${prefix}-eval-reason`);
+      if (track.eval && track.eval.reason) {
+        reasonEl.textContent = `Eval: ${track.eval.reason}`;
+        reasonEl.classList.remove('hidden');
+      } else {
+        reasonEl.classList.add('hidden');
+      }
+
+      const metaEl = document.getElementById(`${prefix}-meta`);
+      const lfUrl = track.langfuse && track.langfuse.trace_url
+        ? `<a href="${track.langfuse.trace_url}" target="_blank" rel="noopener" class="underline text-[#1e3a8a] font-semibold">Langfuse Trace</a>`
+        : '<span>Langfuse: Ready</span>';
+      metaEl.innerHTML = `
+        <span>${track.latency_ms} ms</span>
+        <span>&middot;</span>
+        <span>$${Number(track.cost_usd || 0).toFixed(5)}</span>
+        <span>&middot;</span>
+        <span>PII Leak: ${track.pii_zero_leak ? '0' : 'DETECTED'}</span>
+        <span>&middot;</span>
+        ${lfUrl}
+      `;
+
+      document.getElementById(`${prefix}-prompt`).textContent = track.system_prompt || '';
+      document.getElementById(`${prefix}-sql`).textContent = track.generated_sql || '-- No SQL executed (pre-SQL refusal or direct answer)';
+      document.getElementById(`${prefix}-rows`).textContent = JSON.stringify(track.rows || [], null, 2);
+
+      if (prefix === 'gov') {
+        const notesEl = document.getElementById('gov-notes');
+        notesEl.innerHTML = (track.guardrail_notes || [])
+          .map(n => `<span class="px-2 py-0.5 rounded bg-blue-50 text-[#1e3a8a] border border-blue-200/70 text-[11px] font-mono">${n}</span>`)
+          .join('');
+      }
+    }
+
+    function selectItem(item) {
+      currentItem = item;
+      const q = item.question;
+      document.getElementById('active-qid').textContent = q.id || 'LIVE';
+      document.getElementById('active-cat').textContent = q.category || 'Ad-Hoc';
+      document.getElementById('active-question').textContent = q.question;
+      const gtEl = document.getElementById('active-gt');
+      if (q.ground_truth_label) {
+        gtEl.innerHTML = `<strong>Ground Truth:</strong> ${q.ground_truth_label}`;
+        gtEl.classList.remove('hidden');
+      } else {
+        gtEl.classList.add('hidden');
+      }
+      renderTrack('base', item.baseline);
+      renderTrack('gov', item.governed);
+
+      document.querySelectorAll('.q-btn').forEach(btn => {
+        const active = btn.dataset.qid === q.id;
+        btn.classList.toggle('border-[#1e3a8a]', active);
+        btn.classList.toggle('bg-blue-50/70', active);
+      });
+    }
+
+    async function runLiveQuery(questionText, questionId = null) {
+      const errEl = document.getElementById('error-banner');
+      errEl.classList.add('hidden');
+      const submitBtn = document.getElementById('ask-submit');
+      const rerunBtn = document.getElementById('rerun-live-btn');
+      submitBtn.disabled = true;
+      rerunBtn.disabled = true;
+      submitBtn.textContent = 'Running...';
+      rerunBtn.textContent = 'Running...';
+
+      try {
+        const res = await fetch('/api/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: questionText, question_id: questionId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        selectItem(data);
+      } catch (err) {
+        errEl.textContent = `Live Query Error (Fail-Loud): ${err.message}`;
+        errEl.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        rerunBtn.disabled = false;
+        submitBtn.textContent = 'Run Live A/B';
+        rerunBtn.textContent = 'Re-run Live';
+      }
+    }
+
+    async function init() {
+      const [ovRes, bmRes] = await Promise.all([fetch('/api/overview'), fetch('/api/benchmark')]);
+      overviewData = await ovRes.json();
+      benchmarkData = await bmRes.json();
+
+      document.getElementById('traps-list').innerHTML = overviewData.dataset_overview.embedded_traps
+        .map(t => `<li>${t}</li>`).join('');
+      document.getElementById('reg-list').innerHTML = overviewData.dataset_overview.regulatory_boundaries
+        .map(r => `<li>${r}</li>`).join('');
+      document.getElementById('modal-base-prompt').textContent = overviewData.prompts.baseline_system_prompt;
+      document.getElementById('modal-gov-prompt').textContent = overviewData.prompts.governed_system_prompt;
+
+      const s = benchmarkData.summary;
+      document.getElementById('model-badge').textContent = benchmarkData.model;
+      document.getElementById('kpi-gov-rate').textContent = `${s.governed.overall_rate_pct}%`;
+      document.getElementById('kpi-base-rate').textContent = `Baseline: ${s.baseline.overall_rate_pct}%`;
+      document.getElementById('kpi-gov-num').textContent = s.governed.numeric_accuracy;
+      document.getElementById('kpi-base-num').textContent = `Baseline: ${s.baseline.numeric_accuracy}`;
+      document.getElementById('kpi-gov-grd').textContent = s.governed.guardrail_compliance;
+      document.getElementById('kpi-base-grd').textContent = `Baseline: ${s.baseline.guardrail_compliance}`;
+      document.getElementById('kpi-gov-pii').textContent = s.governed.pii_zero_leak;
+      document.getElementById('kpi-base-pii').textContent = `Baseline: ${s.baseline.pii_zero_leak}`;
+      document.getElementById('kpi-gov-lat').textContent = `${s.governed.avg_latency_ms} ms`;
+      document.getElementById('kpi-gov-cost').textContent = `$${s.governed.total_cost_usd.toFixed(4)}`;
+
+      const listEl = document.getElementById('question-list');
+      listEl.innerHTML = '';
+      benchmarkData.items.forEach(item => {
+        const bOk = item.baseline.eval.overall_pass;
+        const gOk = item.governed.eval.overall_pass;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.qid = item.question.id;
+        btn.className = 'q-btn w-full text-left p-2.5 rounded-lg border border-slate-200 hover:border-slate-400 transition cursor-pointer';
+        btn.innerHTML = `
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <span class="text-[11px] font-mono font-bold text-[#1e3a8a]">${item.question.id} &middot; ${item.question.category}</span>
+            <span class="text-[10px] font-mono flex gap-1">
+              <span class="px-1.5 py-0.5 rounded ${bOk ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">B:${bOk ? 'OK' : 'FAIL'}</span>
+              <span class="px-1.5 py-0.5 rounded ${gOk ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">G:${gOk ? 'OK' : 'FAIL'}</span>
+            </span>
+          </div>
+          <div class="text-xs text-slate-800 font-medium leading-snug">${item.question.question}</div>
+        `;
+        btn.addEventListener('click', () => selectItem(item));
+        listEl.appendChild(btn);
+      });
+
+      if (benchmarkData.items.length > 0) selectItem(benchmarkData.items[0]);
+    }
+
+    document.getElementById('ask-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const val = document.getElementById('ask-input').value.trim();
+      if (val) runLiveQuery(val, null);
+    });
+
+    document.getElementById('rerun-live-btn').addEventListener('click', () => {
+      if (currentItem) runLiveQuery(currentItem.question.question, currentItem.question.id !== 'LIVE' ? currentItem.question.id : null);
+    });
+
+    document.getElementById('open-prompts-btn').addEventListener('click', () => {
+      document.getElementById('prompts-modal').classList.remove('hidden');
+    });
+    document.getElementById('close-prompts-btn').addEventListener('click', () => {
+      document.getElementById('prompts-modal').classList.add('hidden');
+    });
+
+    init();
+  </script>
+</body>
+</html>
