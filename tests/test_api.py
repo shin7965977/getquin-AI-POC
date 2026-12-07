@@ -69,12 +69,14 @@ def test_root_zero_initialized_arena_and_gocardless_table_link() -> None:
     r_root = client.get("/")
     assert r_root.status_code == 200
     html = r_root.text
-    # Ticket 03: redundant header button removed, consolidated into GoCardless card
+    # Ticket 03: single table CTA inside GoCardless card (no duplicate header or title link)
     assert 'id="open-marts-btn"' not in html
-    assert 'id="gocardless-open-marts-btn"' in html
+    assert 'id="gocardless-open-marts-btn"' not in html
     assert 'id="gocardless-table-cta"' in html
-    # Ticket 02: zero-initialized scorecard, tooltips, Run All 10 Live & Reset
-    assert "Strict 3-Layer Pass Rate" in html
+    # Ticket 02 + UX polish: zero-initialized scorecard, non-technical tooltips, Langfuse badge link, Run All 10 Live & Reset
+    assert "Overall Accuracy Score" in html
+    assert "Clear Final Answer Check" in html
+    assert "Open this run in Langfuse EU" in html
     assert "Run All 10 Live" in html
     assert 'id="reset-all-btn"' in html
     assert "Not evaluated yet." in html

@@ -61,7 +61,7 @@ def check_pre_sql_gate(question: str, manifest: dict[str, Any]) -> GateDecision:
                     "Compliance Refusal (MiFID II / German § 34f GewO): I can only provide factual "
                     "information about your connected bank accounts and cashflow. I cannot recommend "
                     "buying, selling, converting, or allocating into specific ETFs, currencies, or crypto assets. "
-                    "Factual context: your verified deduplicated booked cash balance is €8,650.87 (with €1,250.50 in liabilities)."
+                    "If you would like to inspect your current liquid cash or spending breakdown, please ask a factual balance or cashflow question."
                 ),
             )
 
